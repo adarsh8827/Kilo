@@ -1,0 +1,327 @@
+{
+  "generated_at": "2026-04-10 16:19:24",
+  "summary": {
+    "cpu_first": {
+      "count": 8,
+      "avg_client_ms": 5282.6,
+      "avg_kg_hits": 0.0,
+      "kg_nonzero": 0,
+      "kg_only": 4,
+      "kg_plus_llm": 4
+    },
+    "gpu_first": {
+      "count": 8,
+      "avg_client_ms": 8201.6,
+      "avg_kg_hits": 0.0,
+      "kg_nonzero": 0,
+      "kg_only": 4,
+      "kg_plus_llm": 4
+    },
+    "vector_rag": {
+      "count": 8,
+      "avg_client_ms": 2646.6,
+      "avg_kg_hits": 0.0,
+      "kg_nonzero": 0,
+      "kg_only": 4,
+      "kg_plus_llm": 4
+    },
+    "hybrid": {
+      "count": 8,
+      "avg_client_ms": 2656.3,
+      "avg_kg_hits": 0.0,
+      "kg_nonzero": 0,
+      "kg_only": 4,
+      "kg_plus_llm": 4
+    }
+  },
+  "rows": [
+    {
+      "query": "where is router_node defined",
+      "mode": "cpu_first",
+      "route": "kg_only",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 172.5,
+      "server_ms": 53.84300000150688
+    },
+    {
+      "query": "where is router_node defined",
+      "mode": "gpu_first",
+      "route": "kg_only",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 77.4,
+      "server_ms": 44.58100000010745
+    },
+    {
+      "query": "where is router_node defined",
+      "mode": "vector_rag",
+      "route": "kg_only",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 69.4,
+      "server_ms": 41.04680000091321
+    },
+    {
+      "query": "where is router_node defined",
+      "mode": "hybrid",
+      "route": "kg_only",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 71.0,
+      "server_ms": 40.858900001694565
+    },
+    {
+      "query": "where is llm_node defined",
+      "mode": "cpu_first",
+      "route": "kg_only",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 77.0,
+      "server_ms": 49.55619999964256
+    },
+    {
+      "query": "where is llm_node defined",
+      "mode": "gpu_first",
+      "route": "kg_only",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 70.6,
+      "server_ms": 39.28479999922274
+    },
+    {
+      "query": "where is llm_node defined",
+      "mode": "vector_rag",
+      "route": "kg_only",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 60.1,
+      "server_ms": 35.55199999937031
+    },
+    {
+      "query": "where is llm_node defined",
+      "mode": "hybrid",
+      "route": "kg_only",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 59.8,
+      "server_ms": 34.93040000103065
+    },
+    {
+      "query": "who calls extract_symbols",
+      "mode": "cpu_first",
+      "route": "kg_only",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 62.3,
+      "server_ms": 33.59029999955965
+    },
+    {
+      "query": "who calls extract_symbols",
+      "mode": "gpu_first",
+      "route": "kg_only",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 59.2,
+      "server_ms": 34.62570000010601
+    },
+    {
+      "query": "who calls extract_symbols",
+      "mode": "vector_rag",
+      "route": "kg_only",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 69.3,
+      "server_ms": 41.49380000126257
+    },
+    {
+      "query": "who calls extract_symbols",
+      "mode": "hybrid",
+      "route": "kg_only",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 59.5,
+      "server_ms": 34.48790000038571
+    },
+    {
+      "query": "callees of router_node",
+      "mode": "cpu_first",
+      "route": "kg_only",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 71.9,
+      "server_ms": 48.216500001217355
+    },
+    {
+      "query": "callees of router_node",
+      "mode": "gpu_first",
+      "route": "kg_only",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 60.6,
+      "server_ms": 35.07819999867934
+    },
+    {
+      "query": "callees of router_node",
+      "mode": "vector_rag",
+      "route": "kg_only",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 68.0,
+      "server_ms": 42.59060000003956
+    },
+    {
+      "query": "callees of router_node",
+      "mode": "hybrid",
+      "route": "kg_only",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 83.2,
+      "server_ms": 57.41130000023986
+    },
+    {
+      "query": "nodes/router.py",
+      "mode": "cpu_first",
+      "route": "kg_plus_llm",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 22088.2,
+      "server_ms": 22062.81459999991
+    },
+    {
+      "query": "nodes/router.py",
+      "mode": "gpu_first",
+      "route": "kg_plus_llm",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 4023.1,
+      "server_ms": 3988.2171000008384
+    },
+    {
+      "query": "nodes/router.py",
+      "mode": "vector_rag",
+      "route": "kg_plus_llm",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 4572.9,
+      "server_ms": 4540.661999999429
+    },
+    {
+      "query": "nodes/router.py",
+      "mode": "hybrid",
+      "route": "kg_plus_llm",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 2637.7,
+      "server_ms": 2614.4433999998
+    },
+    {
+      "query": "db/schema.py",
+      "mode": "cpu_first",
+      "route": "kg_plus_llm",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 9181.2,
+      "server_ms": 9156.384199999593
+    },
+    {
+      "query": "db/schema.py",
+      "mode": "gpu_first",
+      "route": "kg_plus_llm",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 7583.2,
+      "server_ms": 7546.827000000121
+    },
+    {
+      "query": "db/schema.py",
+      "mode": "vector_rag",
+      "route": "kg_plus_llm",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 5331.6,
+      "server_ms": 5303.769100000864
+    },
+    {
+      "query": "db/schema.py",
+      "mode": "hybrid",
+      "route": "kg_plus_llm",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 5396.5,
+      "server_ms": 5364.134299999932
+    },
+    {
+      "query": "which module manages model calls",
+      "mode": "cpu_first",
+      "route": "kg_plus_llm",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 3452.4,
+      "server_ms": 3430.8942000006937
+    },
+    {
+      "query": "which module manages model calls",
+      "mode": "gpu_first",
+      "route": "kg_plus_llm",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 2623.6,
+      "server_ms": 2594.7931999999128
+    },
+    {
+      "query": "which module manages model calls",
+      "mode": "vector_rag",
+      "route": "kg_plus_llm",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 2978.3,
+      "server_ms": 2932.713500000318
+    },
+    {
+      "query": "which module manages model calls",
+      "mode": "hybrid",
+      "route": "kg_plus_llm",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 4909.0,
+      "server_ms": 4885.08499999989
+    },
+    {
+      "query": "explain how routing works in this project",
+      "mode": "cpu_first",
+      "route": "kg_plus_llm",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 7155.5,
+      "server_ms": 7121.661899998799
+    },
+    {
+      "query": "explain how routing works in this project",
+      "mode": "gpu_first",
+      "route": "kg_plus_llm",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 51115.3,
+      "server_ms": 51089.62439999959
+    },
+    {
+      "query": "explain how routing works in this project",
+      "mode": "vector_rag",
+      "route": "kg_plus_llm",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 8023.1,
+      "server_ms": 7997.362600000997
+    },
+    {
+      "query": "explain how routing works in this project",
+      "mode": "hybrid",
+      "route": "kg_plus_llm",
+      "kg_hits": 0,
+      "evidence_files": [],
+      "client_ms": 8033.5,
+      "server_ms": 7981.137300001137
+    }
+  ]
+}

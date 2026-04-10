@@ -1,0 +1,114 @@
+[
+  {
+    "query": "where is router_node defined",
+    "mode": "cpu_first",
+    "route": "kg_only",
+    "kg_hits": 0,
+    "evidence_files": []
+  },
+  {
+    "query": "where is router_node defined",
+    "mode": "gpu_first",
+    "route": "kg_only",
+    "kg_hits": 0,
+    "evidence_files": []
+  },
+  {
+    "query": "where is router_node defined",
+    "mode": "vector_rag",
+    "route": "kg_only",
+    "kg_hits": 0,
+    "evidence_files": []
+  },
+  {
+    "query": "where is router_node defined",
+    "mode": "hybrid",
+    "route": "kg_only",
+    "kg_hits": 0,
+    "evidence_files": []
+  },
+  {
+    "query": "where is llm_node defined",
+    "mode": "cpu_first",
+    "route": "kg_only",
+    "kg_hits": 0,
+    "evidence_files": []
+  },
+  {
+    "query": "where is llm_node defined",
+    "mode": "gpu_first",
+    "route": "kg_only",
+    "kg_hits": 0,
+    "evidence_files": []
+  },
+  {
+    "query": "where is llm_node defined",
+    "mode": "vector_rag",
+    "route": "kg_only",
+    "kg_hits": 0,
+    "evidence_files": []
+  },
+  {
+    "query": "where is llm_node defined",
+    "mode": "hybrid",
+    "route": "kg_only",
+    "kg_hits": 0,
+    "evidence_files": []
+  },
+  {
+    "query": "who calls extract_symbols",
+    "mode": "cpu_first",
+    "route": "kg_only",
+    "kg_hits": 0,
+    "evidence_files": []
+  },
+  {
+    "query": "who calls extract_symbols",
+    "mode": "gpu_first",
+    "route": "kg_only",
+    "kg_hits": 0,
+    "evidence_files": []
+  },
+  {
+    "query": "who calls extract_symbols",
+    "mode": "vector_rag",
+    "route": "kg_only",
+    "kg_hits": 0,
+    "evidence_files": []
+  },
+  {
+    "query": "who calls extract_symbols",
+    "mode": "hybrid",
+    "route": "kg_only",
+    "kg_hits": 0,
+    "evidence_files": []
+  },
+  {
+    "query": "callees of router_node",
+    "mode": "cpu_first",
+    "route": "kg_only",
+    "kg_hits": 0,
+    "evidence_files": []
+  },
+  {
+    "query": "callees of router_node",
+    "mode": "gpu_first",
+    "route": "kg_only",
+    "kg_hits": 0,
+    "evidence_files": []
+  },
+  {
+    "query": "callees of router_node",
+    "mode": "vector_rag",
+    "route": "kg_only",
+    "kg_hits": 0,
+    "evidence_files": []
+  },
+  {
+    "query": "callees of router_node",
+    "mode": "hybrid",
+    "route": "kg_only",
+    "kg_hits": 0,
+    "evidence_files": []
+  }
+]

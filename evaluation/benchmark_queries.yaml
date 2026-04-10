@@ -1,0 +1,51 @@
+# Mode × query matrix: each row is one benchmark cell (explicit use_llm policy).
+# Ingest this repo with --repo-id local --commit-hash HEAD for meaningful kg_hits.
+runs:
+  - label: structural_where_router
+    query: "where is router_node defined"
+    mode: cpu_first
+    use_llm: false
+  - label: structural_who_calls_run_query
+    query: "who calls run_query"
+    mode: cpu_first
+    use_llm: false
+  - label: structural_callees_router
+    query: "callees of router_node"
+    mode: cpu_first
+    use_llm: false
+  - label: structural_imports_kg_writer
+    query: "what imports kg_writer"
+    mode: cpu_first
+    use_llm: false
+  - label: structural_empty_use_llm
+    query: "who calls nonexistent_symbol_xyz123"
+    mode: cpu_first
+    use_llm: true
+  - label: gpu_first_structural
+    query: "where is post_kg_router_node defined"
+    mode: gpu_first
+    use_llm: true
+  - label: gpu_first_semantic
+    query: "how does the LangGraph pipeline wire router and retriever"
+    mode: gpu_first
+    use_llm: true
+  - label: vector_semantic_no_llm
+    query: "postgres database connection settings"
+    mode: vector_rag
+    use_llm: false
+  - label: vector_semantic_llm
+    query: "llm provider configuration"
+    mode: vector_rag
+    use_llm: true
+  - label: hybrid_semantic_no_llm
+    query: "embedding vector similarity retrieval"
+    mode: hybrid
+    use_llm: false
+  - label: hybrid_semantic_llm
+    query: "how does hybrid mode expand from vector seeds"
+    mode: hybrid
+    use_llm: true
+  - label: cpu_first_semantic_no_llm
+    query: "explain retry orchestration"
+    mode: cpu_first
+    use_llm: false

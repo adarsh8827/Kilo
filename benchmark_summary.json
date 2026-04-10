@@ -1,0 +1,111 @@
+{
+  "generated_at": "2026-04-10 16:52:01",
+  "repo_id": "local",
+  "commit_hash": "HEAD",
+  "summary_by_mode": {
+    "cpu_first": {
+      "count": 9,
+      "avg_e2e_ms": 43.6,
+      "p50_e2e_ms": 44.0,
+      "p90_e2e_ms": 64.0,
+      "avg_kg_hits": 3.22,
+      "kg_nonzero_rate": 0.33,
+      "avg_evidence_files": 0.56,
+      "kg_only": 9,
+      "kg_plus_llm": 0,
+      "avg_llm_ms": 0.0
+    },
+    "gpu_first": {
+      "count": 9,
+      "avg_e2e_ms": 11914.6,
+      "p50_e2e_ms": 5007.9,
+      "p90_e2e_ms": 44788.2,
+      "avg_kg_hits": 3.22,
+      "kg_nonzero_rate": 0.33,
+      "avg_evidence_files": 0.56,
+      "kg_only": 0,
+      "kg_plus_llm": 9,
+      "avg_llm_ms": 11880.2
+    },
+    "vector_rag": {
+      "count": 9,
+      "avg_e2e_ms": 8488.1,
+      "p50_e2e_ms": 5020.0,
+      "p90_e2e_ms": 28048.5,
+      "avg_kg_hits": 3.22,
+      "kg_nonzero_rate": 0.33,
+      "avg_evidence_files": 0.56,
+      "kg_only": 0,
+      "kg_plus_llm": 9,
+      "avg_llm_ms": 8447.3
+    },
+    "hybrid": {
+      "count": 9,
+      "avg_e2e_ms": 4527.8,
+      "p50_e2e_ms": 3913.9,
+      "p90_e2e_ms": 8439.7,
+      "avg_kg_hits": 3.22,
+      "kg_nonzero_rate": 0.33,
+      "avg_evidence_files": 0.56,
+      "kg_only": 0,
+      "kg_plus_llm": 9,
+      "avg_llm_ms": 4489.7
+    }
+  },
+  "summary_by_query_type": {
+    "structural": {
+      "cpu_first": {
+        "avg_e2e_ms": 44.9,
+        "avg_kg_hits": 7.25
+      },
+      "gpu_first": {
+        "avg_e2e_ms": 11071.0,
+        "avg_kg_hits": 7.25
+      },
+      "vector_rag": {
+        "avg_e2e_ms": 10436.6,
+        "avg_kg_hits": 7.25
+      },
+      "hybrid": {
+        "avg_e2e_ms": 4162.1,
+        "avg_kg_hits": 7.25
+      }
+    },
+    "semantic": {
+      "cpu_first": {
+        "avg_e2e_ms": 43.6,
+        "avg_kg_hits": 0.0
+      },
+      "gpu_first": {
+        "avg_e2e_ms": 4575.5,
+        "avg_kg_hits": 0.0
+      },
+      "vector_rag": {
+        "avg_e2e_ms": 4251.7,
+        "avg_kg_hits": 0.0
+      },
+      "hybrid": {
+        "avg_e2e_ms": 3785.6,
+        "avg_kg_hits": 0.0
+      }
+    },
+    "mixed": {
+      "cpu_first": {
+        "avg_e2e_ms": 41.2,
+        "avg_kg_hits": 0.0
+      },
+      "gpu_first": {
+        "avg_e2e_ms": 24610.6,
+        "avg_kg_hits": 0.0
+      },
+      "vector_rag": {
+        "avg_e2e_ms": 10946.0,
+        "avg_kg_hits": 0.0
+      },
+      "hybrid": {
+        "avg_e2e_ms": 6372.7,
+        "avg_kg_hits": 0.0
+      }
+    }
+  }
+}
