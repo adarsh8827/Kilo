@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from db import queries
+from state import DEFAULT_REPO_ID
 
 
 def kg_writer_node(state: dict[str, Any]) -> dict[str, Any]:
@@ -10,7 +11,7 @@ def kg_writer_node(state: dict[str, Any]) -> dict[str, Any]:
     edges = state.get("extracted_edges", [])
     ingest_records = state.get("ingest_records", [])
     checksums = state.get("checksums", {})
-    repo_id = state.get("repo_id", "default")
+    repo_id = state.get("repo_id", DEFAULT_REPO_ID)
     commit_hash = state.get("commit_hash", "HEAD")
 
     existing = queries.get_existing_checksums(repo_id, commit_hash)

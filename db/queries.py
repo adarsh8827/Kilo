@@ -3,40 +3,78 @@ from __future__ import annotations
 from typing import Any
 
 from db.connection import get_conn
+from db.schema import schema_uses_pgvector
+
+_SQL_UPSERT_VEC = """
+INSERT INTO kg_nodes(
+    repo_id, commit_hash, language, type, name, fqn, file_path,
+    start_line, end_line, signature, doc, raw_text, summary, layer, embedding
+) VALUES (%(repo_id)s, %(commit_hash)s, %(language)s, %(type)s, %(name)s, %(fqn)s, %(file_path)s,
+          %(start_line)s, %(end_line)s, %(signature)s, %(doc)s, %(raw_text)s, %(summary)s, %(layer)s,
+          CAST(%(embedding)s AS vector))
+ON CONFLICT (repo_id, commit_hash, fqn)
+DO UPDATE SET
+  language=EXCLUDED.language,
+  type=EXCLUDED.type,
+  name=EXCLUDED.name,
+  file_path=EXCLUDED.file_path,
+  start_line=EXCLUDED.start_line,
+  end_line=EXCLUDED.end_line,
+  signature=EXCLUDED.signature,
+  doc=EXCLUDED.doc,
+  raw_text=EXCLUDED.raw_text,
+  summary=EXCLUDED.summary,
+  layer=EXCLUDED.layer,
+  embedding=EXCLUDED.embedding,
+  updated_at=now()
+"""
+
+_SQL_UPSERT_ARR = """
+INSERT INTO kg_nodes(
+    repo_id, commit_hash, language, type, name, fqn, file_path,
+    start_line, end_line, signature, doc, raw_text, summary, layer, embedding
+) VALUES (%(repo_id)s, %(commit_hash)s, %(language)s, %(type)s, %(name)s, %(fqn)s, %(file_path)s,
+          %(start_line)s, %(end_line)s, %(signature)s, %(doc)s, %(raw_text)s, %(summary)s, %(layer)s, %(embedding)s)
+ON CONFLICT (repo_id, commit_hash, fqn)
+DO UPDATE SET
+  language=EXCLUDED.language,
+  type=EXCLUDED.type,
+  name=EXCLUDED.name,
+  file_path=EXCLUDED.file_path,
+  start_line=EXCLUDED.start_line,
+  end_line=EXCLUDED.end_line,
+  signature=EXCLUDED.signature,
+  doc=EXCLUDED.doc,
+  raw_text=EXCLUDED.raw_text,
+  summary=EXCLUDED.summary,
+  layer=EXCLUDED.layer,
+  embedding=EXCLUDED.embedding,
+  updated_at=now()
+"""
+
+
+def _row_for_upsert(r: dict[str, Any]) -> dict[str, Any]:
+    row = dict(r)
+    emb = row.get("embedding")
+    if emb is None:
+        return row
+    if isinstance(emb, list):
+        if schema_uses_pgvector():
+            row["embedding"] = "[" + ",".join(f"{float(v):.6f}" for v in emb) + "]"
+        else:
+            row["embedding"] = [float(v) for v in emb]
+    return row
 
 
 def upsert_nodes(rows: list[dict[str, Any]]) -> None:
     if not rows:
         return
+    sql = _SQL_UPSERT_VEC if schema_uses_pgvector() else _SQL_UPSERT_ARR
     conn = get_conn()
     with conn:
         with conn.cursor() as cur:
             for r in rows:
-                cur.execute(
-                    """
-                    INSERT INTO kg_nodes(
-                        repo_id, commit_hash, language, type, name, fqn, file_path,
-                        start_line, end_line, signature, doc, raw_text, summary, layer, embedding
-                    ) VALUES (%(repo_id)s, %(commit_hash)s, %(language)s, %(type)s, %(name)s, %(fqn)s, %(file_path)s,
-                              %(start_line)s, %(end_line)s, %(signature)s, %(doc)s, %(raw_text)s, %(summary)s, %(layer)s, %(embedding)s)
-                    ON CONFLICT (repo_id, commit_hash, fqn)
-                    DO UPDATE SET
-                      language=EXCLUDED.language,
-                      type=EXCLUDED.type,
-                      name=EXCLUDED.name,
-                      file_path=EXCLUDED.file_path,
-                      start_line=EXCLUDED.start_line,
-                      end_line=EXCLUDED.end_line,
-                      signature=EXCLUDED.signature,
-                      doc=EXCLUDED.doc,
-                      raw_text=EXCLUDED.raw_text,
-                      summary=EXCLUDED.summary,
-                      layer=EXCLUDED.layer,
-                      embedding=EXCLUDED.embedding,
-                      updated_at=now()
-                    """,
-                    r,
-                )
+                cur.execute(sql, _row_for_upsert(r))
     conn.close()
 
 

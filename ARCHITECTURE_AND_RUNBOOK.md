@@ -80,7 +80,7 @@ curl -X POST http://127.0.0.1:8004/query \
   -d "{\"question\":\"<replace_query>\",\"repo_id\":\"local\",\"commit_hash\":\"HEAD\",\"mode\":\"<cpu_first|gpu_first|vector_rag|hybrid>\",\"use_llm\":<true_or_false>}"
 ```
 
-**`repo_id` / `commit_hash`:** Curl examples use `"repo_id":"local"` to match a typical ingest. The CLI and `POST /query` use **`repo_id=default`** when omitted. If those differ from ingest, you get **zero KG hits** despite data in the database—align scope on every call or run `python -m tools.verify_kg --repo-id … --commit-hash …`.
+**`repo_id` / `commit_hash`:** CLI, `POST /query`, and Streamlit defaults use **`repo_id=local`** (`state.DEFAULT_REPO_ID`) and **`HEAD`** unless you override. If those differ from how you ingested, you get **zero KG hits**—align scope on every call or run `python -m tools.verify_kg --repo-id … --commit-hash …`.
 
 ---
 
@@ -191,7 +191,7 @@ Schema (`db/schema.py`):
 - **kg_nodes**
   - identity/scoping: `repo_id`, `commit_hash`, `fqn`
   - symbol fields: `type`, `name`, `file_path`, line range, text fields
-  - vector field: `embedding VECTOR(384)`
+  - vector field: `embedding VECTOR(EMBED_DIM)` (default 384; set `EMBED_DIM` + migrate DB for 512, etc.)
 - **kg_edges**
   - relation edges: `src_id`, `dst_id`, `rel_type`, `line_no`
 - **ingest_log**
@@ -421,4 +421,46 @@ Retriever branches:
    - `benchmark_report.json`
    - `benchmark_summary.json`
    - `BENCHMARK_REPORT.md`
+
+---
+
+## 12) Demo performance monitoring (POC)
+
+**Purpose:** Same-server demos comparing `cpu_first` (mostly KG / CPU) vs LLM routes (GPU load on a chosen card). This is **not** production APM—no Prometheus/Grafana.
+
+### How it works
+
+- **`monitoring/`** uses **psutil** for API process + system CPU/memory samples.
+- **GPU:** prefers **NVML** (`nvidia-ml-py`, install with `pip install -e ".[demo]"`); falls back to **`nvidia-smi`** CSV parsing if NVML is missing or fails.
+- **`graph.py`** wraps each LangGraph node to append **pre/post** snapshots to `state["monitor_trace"]`.
+- **`nodes/synthesiser.py`** folds traces into **`metrics.demo_perf`** (disclaimers, GPU before/during/after, CPU/mem start/end, latencies) and clears `monitor_trace` on the way out.
+- **FastAPI** (`ui/api.py`): optional body field **`request_id`** (server generates one if omitted); aligns with `run_query(..., request_id=...)`. When **`DEMO_MONITORING_ENABLED=true`**, each successful query is stored in an in-memory ring buffer (max 200).
+- **Endpoints:**
+  - `GET /metrics/live` — current snapshot + optional `gpus_all` (NVML).
+  - `GET /metrics/requests?limit=50` — recent rows for tables.
+  - `GET /metrics/requests/{request_id}` — one record (404 if evicted/unknown).
+- **Streamlit:** sidebar “Live server monitoring”, “Recent requests” table, expander on last response and per-mode cards when `demo_perf` is present.
+
+### Configuration
+
+| Env / Setting | Meaning |
+|---------------|---------|
+| `DEMO_MONITORING_ENABLED` | Turn on trace + `demo_perf` + request recording. |
+| `DEMO_GPU_ID` | NVIDIA index to highlight (match the card running your demo LLM). |
+| `DEMO_MODEL_DISPLAY_NAME` | Optional UI label for model when `kg_plus_llm`. |
+
+Pin the LLM server to that GPU (e.g. `CUDA_VISIBLE_DEVICES=2` for a process) and set `DEMO_GPU_ID` to the **same index in `nvidia-smi`**. Verify with `nvidia-smi` while running a `gpu_first` query.
+
+### Validation scenarios (manual)
+
+1. **`cpu_first`** structural query → `route_taken` `kg_only`, low GPU util on demo card vs idle (card-level).
+2. **`gpu_first`** with LLM configured → `kg_plus_llm`, higher `latency_llm_ms`, GPU util/mem movement on `DEMO_GPU_ID`.
+3. Several queries → Streamlit recent table and `GET /metrics/requests` update; detail URL returns JSON.
+
+### Known limitations
+
+- **GPU metrics are per-card**, not attributable to a single HTTP request; other jobs on the same GPU are included.
+- **This API process** usually has **no GPU memory**; the LLM runs in another process—correlation is by **time + card index**, not PID.
+- Samples are **sparse** (pre/post per node); “during” LLM is derived from `pre_llm` / `post_llm` (or KG phase if LLM skipped).
+- First **`cpu_percent`** sample can read low until a short interval is used (sampler uses ~50ms once per snapshot).
 

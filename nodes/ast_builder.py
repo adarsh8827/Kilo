@@ -3,12 +3,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from nodes.embeddings import embedding_literal
+from nodes.embeddings import embedding_vector
 from nodes.extractors import get_extractor, language_for_path, parse_with_registry
+from state import DEFAULT_REPO_ID
 
 
 def ast_builder_node(state: dict[str, Any]) -> dict[str, Any]:
-    repo_id = state.get("repo_id", "default")
+    repo_id = state.get("repo_id", DEFAULT_REPO_ID)
     commit_hash = state.get("commit_hash", "HEAD")
     file_map: dict[str, str] = state.get("file_map", {})
     extracted_nodes: list[dict[str, Any]] = []
@@ -53,7 +54,7 @@ def ast_builder_node(state: dict[str, Any]) -> dict[str, Any]:
                     str(node.get(k) or "")
                     for k in ("signature", "raw_text", "summary", "name", "fqn")
                 ).strip()
-                node["embedding"] = embedding_literal(text)
+                node["embedding"] = embedding_vector(text)
         extracted_nodes.extend(result.nodes)
         extracted_edges.extend(result.edges)
         ingest_records.append(

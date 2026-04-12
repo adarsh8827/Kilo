@@ -9,12 +9,15 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+from config import get_settings
 from db.schema import init_schema
 from graph import build_graph
+from monitoring.request_poll_sampler import RequestPollSampler
 from nodes.ast_builder import ast_builder_node
 from nodes.ingest import ingest_node
 from nodes.kg_writer import kg_writer_node
-from state import AgentState
+from nodes.synthesiser import refold_demo_perf
+from state import DEFAULT_REPO_ID, AgentState
 
 _CLI_MODES = ("cpu_first", "gpu_first", "vector_rag", "hybrid")
 
@@ -107,6 +110,54 @@ def _format_agent_response(
         for k in keys:
             if k in m and m[k] is not None:
                 lines.append(f"  {k}: {m[k]}")
+        demo = m.get("demo_perf")
+        if isinstance(demo, dict) and demo:
+            lines.append("")
+            lines.append(
+                "  --- demo_perf (GPU + API CPU % from psutil/NVML; "
+                "set DEMO_MONITORING_ENABLED=true) ---"
+            )
+            demo_order = (
+                "api_process_pid",
+                "demo_gpu_ids",
+                "gpu_name",
+                "gpu_status",
+                "gpu_util_pct_before",
+                "gpu_util_pct_during",
+                "gpu_util_pct_after",
+                "gpu_mem_used_mb_before",
+                "gpu_mem_used_mb_during",
+                "gpu_mem_used_mb_after",
+                "api_process_cpu_pct_start",
+                "api_process_cpu_pct_peak",
+                "api_process_cpu_pct_end",
+                "api_process_mem_mb_start",
+                "api_process_mem_mb_end",
+                "model_name",
+            )
+            skip = {
+                "disclaimer",
+                "disclaimer_dedicated_gpu",
+                "query_preview",
+                "mode",
+                "route_taken",
+                "kg_hits",
+                "evidence_files_count",
+            }
+            printed: set[str] = set()
+            for key in demo_order:
+                if key in demo and demo[key] is not None:
+                    lines.append(f"    {key}: {demo[key]}")
+                    printed.add(key)
+            for key in sorted(demo.keys()):
+                if key in printed or key in skip:
+                    continue
+                if str(key).startswith("latency_"):
+                    continue
+                val = demo[key]
+                if val is None:
+                    continue
+                lines.append(f"    {key}: {val}")
     return "\n".join(lines)
 
 
@@ -244,6 +295,7 @@ def run_query(
     *,
     stream_llm: bool = False,
     llm_stream_sink: Callable[[str], None] | None = None,
+    request_id: str | None = None,
 ) -> AgentState:
     app = build_graph()
     sink = llm_stream_sink
@@ -254,8 +306,9 @@ def run_query(
             sys.stdout.flush()
 
         sink = _sink
+    rid = request_id if request_id else str(uuid.uuid4())
     state: AgentState = {
-        "request_id": str(uuid.uuid4()),
+        "request_id": rid,
         "repo_id": repo_id,
         "commit_hash": commit_hash,
         "query": query,
@@ -263,11 +316,37 @@ def run_query(
         "use_llm": use_llm,
         "t_start": time.perf_counter(),
         "t_cpu_start": time.process_time(),
+        "monitor_trace": [],
     }
     if stream_llm and sink is not None:
         state["stream_llm"] = True
         state["llm_stream_sink"] = sink
-    out = app.invoke(state)
+
+    settings = get_settings()
+    poller: RequestPollSampler | None = None
+    poll_iv = float(settings.demo_monitor_poll_interval_sec)
+    if settings.demo_monitoring_enabled and poll_iv > 0:
+        poller = RequestPollSampler(settings.demo_gpu_indices(), poll_iv)
+        poller.start()
+    out: AgentState | None = None
+    try:
+        out = app.invoke(state)
+    finally:
+        poll_rows = poller.stop_and_collect() if poller is not None else []
+
+    if out is not None and settings.demo_monitoring_enabled and poll_rows:
+        base = list(out.get("monitor_trace") or [])
+        merged = base + poll_rows
+        new_demo = refold_demo_perf(out, merged)
+        m = dict(out.get("metrics") or {})
+        m["demo_perf"] = new_demo
+        out["metrics"] = m
+
+    if out is not None and "monitor_trace" in out:
+        out["monitor_trace"] = []
+
+    if out is None:
+        raise RuntimeError("run_query: graph invoke returned no state")
     return out
 
 
@@ -276,12 +355,12 @@ def main() -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     ingest_cmd = sub.add_parser("ingest", help="Ingest repository into PostgreSQL KG")
-    ingest_cmd.add_argument("--repo-id", default="default")
+    ingest_cmd.add_argument("--repo-id", default=DEFAULT_REPO_ID)
     ingest_cmd.add_argument("--commit-hash", default="HEAD")
     ingest_cmd.add_argument("--project-root", required=True)
 
     q = sub.add_parser("query", help="Run one query through LangGraph (same graph as HTTP /query)")
-    q.add_argument("--repo-id", default="default")
+    q.add_argument("--repo-id", default=DEFAULT_REPO_ID)
     q.add_argument("--commit-hash", default="HEAD")
     q.add_argument("--mode", default="cpu_first", help="cpu_first | gpu_first | vector_rag | hybrid")
     q.add_argument("--use-llm", action="store_true", help="Allow KG+LLM path when policy allows")
@@ -308,7 +387,7 @@ def main() -> int:
         "chat",
         help="Interactive loop: natural-language questions, menu for mode/LLM, full KG+vector display",
     )
-    chat.add_argument("--repo-id", default="default")
+    chat.add_argument("--repo-id", default=DEFAULT_REPO_ID)
     chat.add_argument("--commit-hash", default="HEAD")
     chat.add_argument("--mode", default="cpu_first")
     chat.add_argument("--use-llm", action="store_true")

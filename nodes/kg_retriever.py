@@ -5,6 +5,8 @@ import time
 from typing import Any
 
 from db.connection import get_conn
+from db.schema import schema_uses_pgvector
+from state import DEFAULT_REPO_ID
 
 from nodes.embeddings import embedding_literal
 
@@ -40,7 +42,7 @@ def _extract_token(query: str) -> str:
 
 
 def kg_retriever_node(state: dict) -> dict:
-    repo_id = state.get("repo_id", "default")
+    repo_id = state.get("repo_id", DEFAULT_REPO_ID)
     commit_hash = state.get("commit_hash", "HEAD")
     mode = (state.get("mode") or "cpu_first").strip()
     query = (state.get("query") or "").strip()
@@ -157,6 +159,19 @@ def kg_retriever_node(state: dict) -> dict:
 
                 # --- vector_rag: vector primary ---
                 if mode == "vector_rag":
+                    if not schema_uses_pgvector():
+                        cur.execute(
+                            """
+                            SELECT id, type, name, fqn, file_path, start_line, end_line
+                            FROM kg_nodes
+                            WHERE repo_id=%s AND commit_hash=%s
+                              AND (lower(fqn) LIKE lower(%s) OR lower(name) LIKE lower(%s) OR lower(file_path) LIKE lower(%s))
+                            ORDER BY type, name
+                            LIMIT 50
+                            """,
+                            (repo_id, commit_hash, f"%{token}%", f"%{token}%", f"%{token}%"),
+                        )
+                        return finish(cur.fetchall())
                     qvec = embedding_literal(query)
                     cur.execute(
                         """
@@ -204,6 +219,19 @@ def kg_retriever_node(state: dict) -> dict:
 
                 # --- hybrid: vector seeds + graph expansion ---
                 if mode == "hybrid":
+                    if not schema_uses_pgvector():
+                        cur.execute(
+                            """
+                            SELECT id, type, name, fqn, file_path, start_line, end_line
+                            FROM kg_nodes
+                            WHERE repo_id=%s AND commit_hash=%s
+                              AND (lower(fqn) LIKE lower(%s) OR lower(name) LIKE lower(%s) OR lower(file_path) LIKE lower(%s))
+                            ORDER BY type, name
+                            LIMIT 50
+                            """,
+                            (repo_id, commit_hash, f"%{token}%", f"%{token}%", f"%{token}%"),
+                        )
+                        return finish(cur.fetchall())
                     qvec = embedding_literal(query)
                     cur.execute(
                         """
@@ -358,6 +386,20 @@ def kg_retriever_node(state: dict) -> dict:
                             f"%{token}%",
                             f"%{token}%",
                         ),
+                    )
+                    return finish(cur.fetchall())
+
+                if not schema_uses_pgvector():
+                    cur.execute(
+                        """
+                        SELECT id, type, name, fqn, file_path, start_line, end_line
+                        FROM kg_nodes
+                        WHERE repo_id=%s AND commit_hash=%s
+                          AND (lower(fqn) LIKE lower(%s) OR lower(name) LIKE lower(%s) OR lower(file_path) LIKE lower(%s))
+                        ORDER BY type, name
+                        LIMIT 50
+                        """,
+                        (repo_id, commit_hash, f"%{token}%", f"%{token}%", f"%{token}%"),
                     )
                     return finish(cur.fetchall())
 

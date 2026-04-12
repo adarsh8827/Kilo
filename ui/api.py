@@ -5,13 +5,26 @@ import logging
 import queue
 import threading
 import uuid
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 
+from config import get_settings
+from db.schema import init_schema
 from main import run_query
+from state import DEFAULT_REPO_ID
+from monitoring.request_record import build_query_record
+from monitoring.sampler import take_snapshot
+from monitoring.store import get_request_record, list_recent_requests, record_request_metrics
 
-app = FastAPI(title="CodeGraph LangGraph API")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    init_schema()
+    yield
+
+
+app = FastAPI(title="CodeGraph LangGraph API", lifespan=_lifespan)
 _events: list[dict] = []
 logger = logging.getLogger("codegraph.ui.api")
 if not logger.handlers:
@@ -48,11 +61,25 @@ def _query_payload(request_id: str, out: dict, requested_mode: str, use_llm: boo
     }
 
 
+def _maybe_record_request(
+    request_id: str,
+    question: str,
+    requested_mode: str,
+    use_llm: bool,
+    out: dict,
+) -> None:
+    settings = get_settings()
+    if not settings.demo_monitoring_enabled:
+        return
+    record = build_query_record(request_id, question, requested_mode, use_llm, out)
+    record_request_metrics(record)
+
+
 @app.post("/query")
 def query(body: dict) -> dict:
-    request_id = str(uuid.uuid4())
+    request_id = str(body.get("request_id") or uuid.uuid4())
     question = body.get("question", "")
-    repo_id = body.get("repo_id", "default")
+    repo_id = body.get("repo_id", DEFAULT_REPO_ID)
     commit_hash = body.get("commit_hash", "HEAD")
     requested_mode = body.get("mode", "cpu_first")
     use_llm = bool(body.get("use_llm", False))
@@ -69,6 +96,7 @@ def query(body: dict) -> dict:
             commit_hash=commit_hash,
             mode=requested_mode,
             use_llm=use_llm,
+            request_id=request_id,
         )
     except Exception as exc:  # noqa: BLE001
         error_msg = f"query_failed: {exc}"
@@ -106,6 +134,7 @@ def query(body: dict) -> dict:
         "requested_mode": requested_mode,
     }
     _events.append(event)
+    _maybe_record_request(request_id, question, requested_mode, use_llm, out)
     logger.info(
         "request_id=%s repo_id=%s mode=%s route=%s confidence=%s",
         request_id,
@@ -120,9 +149,9 @@ def query(body: dict) -> dict:
 @app.post("/query/stream")
 def query_stream(body: dict):
     """SSE: `event: chunk` with token deltas, then `event: final` with full /query-shaped payload."""
-    request_id = str(uuid.uuid4())
+    request_id = str(body.get("request_id") or uuid.uuid4())
     question = body.get("question", "")
-    repo_id = body.get("repo_id", "default")
+    repo_id = body.get("repo_id", DEFAULT_REPO_ID)
     commit_hash = body.get("commit_hash", "HEAD")
     requested_mode = body.get("mode", "cpu_first")
     use_llm = bool(body.get("use_llm", False))
@@ -148,6 +177,7 @@ def query_stream(body: dict):
                 use_llm=use_llm,
                 stream_llm=True,
                 llm_stream_sink=sink,
+                request_id=request_id,
             )
             holder["out"] = out
         except Exception as exc:  # noqa: BLE001
@@ -181,6 +211,7 @@ def query_stream(body: dict):
                 "requested_mode": requested_mode,
             }
         )
+        _maybe_record_request(request_id, question, requested_mode, use_llm, out)
         yield f"event: final\ndata: {json.dumps(payload)}\n\n"
 
     return StreamingResponse(
@@ -199,4 +230,51 @@ def metrics() -> dict:
     total = len(_events)
     kg_only = sum(1 for e in _events if e.get("route_taken") == "kg_only")
     llm = sum(1 for e in _events if e.get("route_taken") == "kg_plus_llm")
-    return {"total_queries": total, "kg_only": kg_only, "kg_plus_llm": llm}
+    return {
+        "total_queries": total,
+        "kg_only": kg_only,
+        "kg_plus_llm": llm,
+        "note": "For demo CPU/GPU snapshots use GET /metrics/live; for per-request history GET /metrics/requests",
+    }
+
+
+@app.get("/metrics/live")
+def metrics_live() -> dict:
+    settings = get_settings()
+    indices = settings.demo_gpu_indices()
+    snap = take_snapshot(indices, include_all_gpus=False)
+    demo_gpu = snap.get("gpu") or {}
+    monitored = snap.get("gpus_monitored") or []
+    api_pid = snap.get("api_process_pid")
+    ids_str = ",".join(str(i) for i in indices)
+    return {
+        "demo_monitoring_enabled": settings.demo_monitoring_enabled,
+        "monitored_gpu_indices": indices,
+        "dedicated_demo_gpu_index": indices[0] if indices else 0,
+        "dedicated_demo_gpu_name": demo_gpu.get("name"),
+        "api_process_pid": api_pid,
+        "snapshot": snap,
+        "gpus_monitored": monitored,
+        "gpus_all": snap.get("gpus_all") or [],
+        "disclaimer_card_level": (
+            "GPU utilization and memory are per-card (NVML or nvidia-smi), not per-request. "
+            "CPU % is for the API worker process identified by api_process_pid."
+        ),
+        "badge_dedicated_demo_gpu": (
+            f"Monitored GPUs [{ids_str}] · API PID {api_pid} (set DEMO_GPU_IDS / DEMO_GPU_ID)."
+        ),
+    }
+
+
+@app.get("/metrics/requests")
+def metrics_requests(limit: int = 50) -> dict:
+    rows = list_recent_requests(limit=limit)
+    return {"count": len(rows), "requests": rows}
+
+
+@app.get("/metrics/requests/{request_id}")
+def metrics_request_detail(request_id: str) -> dict:
+    rec = get_request_record(request_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail="request_id not found")
+    return rec

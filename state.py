@@ -36,7 +36,13 @@ class AgentState(TypedDict, total=False):
     t_after_llm: float
     t_end: float
 
+    monitor_trace: list[dict[str, Any]]
+
     project_root: str
     file_map: dict[str, str]
     extracted_nodes: list[dict[str, Any]]
     extracted_edges: list[dict[str, Any]]
+
+
+# When ingest/query/API omit repo_id, use this (matches Streamlit CODEGRAPH_REPO_ID default).
+DEFAULT_REPO_ID = "local"
