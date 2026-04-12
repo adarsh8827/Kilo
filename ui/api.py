@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from config import get_settings
 from db.schema import init_schema
 from main import run_query
-from state import DEFAULT_REPO_ID
+from state import coalesce_query_repo_scope
 from monitoring.request_record import build_query_record
 from monitoring.sampler import take_snapshot
 from monitoring.store import get_request_record, list_recent_requests, record_request_metrics
@@ -39,7 +39,17 @@ def health() -> dict:
     return {"status": "ok"}
 
 
-def _query_payload(request_id: str, out: dict, requested_mode: str, use_llm: bool, warnings: list[str], errors: list[str]) -> dict:
+def _query_payload(
+    request_id: str,
+    out: dict,
+    requested_mode: str,
+    use_llm: bool,
+    warnings: list[str],
+    errors: list[str],
+    *,
+    effective_repo_id: str,
+    effective_commit_hash: str,
+) -> dict:
     return {
         "request_id": request_id,
         "answer": out.get("final_answer", ""),
@@ -57,6 +67,8 @@ def _query_payload(request_id: str, out: dict, requested_mode: str, use_llm: boo
             "use_llm": use_llm,
             "warnings": warnings,
             "errors": errors,
+            "effective_repo_id": effective_repo_id,
+            "effective_commit_hash": effective_commit_hash,
         },
     }
 
@@ -79,8 +91,7 @@ def _maybe_record_request(
 def query(body: dict) -> dict:
     request_id = str(body.get("request_id") or uuid.uuid4())
     question = body.get("question", "")
-    repo_id = body.get("repo_id", DEFAULT_REPO_ID)
-    commit_hash = body.get("commit_hash", "HEAD")
+    repo_id, commit_hash = coalesce_query_repo_scope(body.get("repo_id"), body.get("commit_hash"))
     requested_mode = body.get("mode", "cpu_first")
     use_llm = bool(body.get("use_llm", False))
     warnings: list[str] = []
@@ -143,7 +154,16 @@ def query(body: dict) -> dict:
         out.get("route_taken"),
         out.get("router_confidence"),
     )
-    return _query_payload(request_id, out, requested_mode, use_llm, warnings, errors)
+    return _query_payload(
+        request_id,
+        out,
+        requested_mode,
+        use_llm,
+        warnings,
+        errors,
+        effective_repo_id=repo_id,
+        effective_commit_hash=commit_hash,
+    )
 
 
 @app.post("/query/stream")
@@ -151,8 +171,7 @@ def query_stream(body: dict):
     """SSE: `event: chunk` with token deltas, then `event: final` with full /query-shaped payload."""
     request_id = str(body.get("request_id") or uuid.uuid4())
     question = body.get("question", "")
-    repo_id = body.get("repo_id", DEFAULT_REPO_ID)
-    commit_hash = body.get("commit_hash", "HEAD")
+    repo_id, commit_hash = coalesce_query_repo_scope(body.get("repo_id"), body.get("commit_hash"))
     requested_mode = body.get("mode", "cpu_first")
     use_llm = bool(body.get("use_llm", False))
     warnings: list[str] = []
@@ -203,7 +222,16 @@ def query_stream(body: dict):
             yield f"event: error\ndata: {json.dumps({'message': holder['error']})}\n\n"
             return
         out = holder.get("out") or {}
-        payload = _query_payload(request_id, out, requested_mode, use_llm, warnings, errors)
+        payload = _query_payload(
+            request_id,
+            out,
+            requested_mode,
+            use_llm,
+            warnings,
+            errors,
+            effective_repo_id=repo_id,
+            effective_commit_hash=commit_hash,
+        )
         _events.append(
             {
                 "route_taken": out.get("route_taken"),

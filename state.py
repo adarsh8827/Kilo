@@ -46,3 +46,11 @@ class AgentState(TypedDict, total=False):
 
 # When ingest/query/API omit repo_id, use this (matches Streamlit CODEGRAPH_REPO_ID default).
 DEFAULT_REPO_ID = "local"
+DEFAULT_COMMIT_HASH = "HEAD"
+
+
+def coalesce_query_repo_scope(repo_id: object, commit_hash: object) -> tuple[str, str]:
+    """Normalize API/UI scope: empty or whitespace-only values become defaults (avoids SQL with '')."""
+    r = str(repo_id).strip() if repo_id is not None else ""
+    c = str(commit_hash).strip() if commit_hash is not None else ""
+    return (DEFAULT_REPO_ID if not r else r, DEFAULT_COMMIT_HASH if not c else c)

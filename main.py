@@ -17,7 +17,7 @@ from nodes.ast_builder import ast_builder_node
 from nodes.ingest import ingest_node
 from nodes.kg_writer import kg_writer_node
 from nodes.synthesiser import refold_demo_perf
-from state import DEFAULT_REPO_ID, AgentState
+from state import DEFAULT_REPO_ID, AgentState, coalesce_query_repo_scope
 
 _CLI_MODES = ("cpu_first", "gpu_first", "vector_rag", "hybrid")
 
@@ -307,6 +307,7 @@ def run_query(
 
         sink = _sink
     rid = request_id if request_id else str(uuid.uuid4())
+    repo_id, commit_hash = coalesce_query_repo_scope(repo_id, commit_hash)
     state: AgentState = {
         "request_id": rid,
         "repo_id": repo_id,
@@ -406,9 +407,10 @@ def main() -> int:
     args = parser.parse_args()
     if args.cmd == "ingest":
         init_schema()
+        ing_repo, ing_commit = coalesce_query_repo_scope(args.repo_id, args.commit_hash)
         state: AgentState = {
-            "repo_id": args.repo_id,
-            "commit_hash": args.commit_hash,
+            "repo_id": ing_repo,
+            "commit_hash": ing_commit,
             "project_root": args.project_root,
         }
         state.update(ingest_node(state))

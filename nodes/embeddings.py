@@ -69,7 +69,8 @@ def _http_openai_shaped_embedding_vector(text: str, dim: int) -> list[float]:
         raise RuntimeError(
             f"embed_backend={backend!r} requires EMBED_MODEL (e.g. nomic-embed-text, text-embedding-3-small)"
         )
-    inp = text if len(text) <= 32000 else text[:32000]
+    max_c = int(settings.embed_http_max_input_chars)
+    inp = text if len(text) <= max_c else text[:max_c]
     body: dict[str, Any] = {"model": model, "input": inp}
     # OpenAI text-embedding-3-* accepts ``dimensions``; match schema ``dim`` (see EMBED_DIM).
     mlow = model.lower()
@@ -82,8 +83,23 @@ def _http_openai_shaped_embedding_vector(text: str, dim: int) -> list[float]:
     verify = not settings.llm_force_insecure_ssl
     with httpx.Client(timeout=timeout, verify=verify) as client:
         r = client.post(url, headers=headers, content=json.dumps(body))
+    try:
         r.raise_for_status()
-        data = r.json()
+    except httpx.HTTPStatusError as e:
+        if e.response is not None and e.response.status_code == 400:
+            tail = ""
+            try:
+                tail = (e.response.text or "")[:600]
+            except Exception:  # noqa: BLE001
+                pass
+            raise RuntimeError(
+                "Embeddings HTTP 400 — often the embedding server's max **tokens** is smaller than "
+                f"this request (sent first {max_c} chars of a longer string). Lower **EMBED_HTTP_MAX_INPUT_CHARS** "
+                "(e.g. 1500–2000 for 512-token vLLM pooling models), or use a model with a larger context. "
+                f"Server response (truncated): {tail!r}"
+            ) from e
+        raise
+    data = r.json()
     rows = data.get("data")
     if not isinstance(rows, list) or not rows:
         raise RuntimeError(f"embeddings response missing data: {data!r}"[:500])

@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     embed_api_base_url: str = ""
     embed_api_key: str = ""
     embed_http_timeout_ms: int = Field(default=120_000, ge=5_000)
+    # Max characters sent as ``input`` to POST .../v1/embeddings (full string is built in ingest from
+    # signature + raw_text + …). Lower this for servers with a strict token cap (e.g. vLLM pooling
+    # models with max 512 tokens → try 1500–2000). Default 32000 matches prior hard cap.
+    embed_http_max_input_chars: int = Field(default=32_000, ge=256, le=100_000)
     # Reserved / future use; text-embedding-3-* requests use ``embed_dim`` for the API ``dimensions`` field.
     embed_openai_dimensions: int = Field(default=384, ge=64, le=4096)
     # When True, HTTP embeddings longer than embed_dim are truncated to the first embed_dim floats and

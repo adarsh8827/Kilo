@@ -100,6 +100,27 @@ def test_openai_embedding_3_requests_dim_from_embed_dim(monkeypatch: pytest.Monk
     assert body["dimensions"] == 512
 
 
+def test_openai_backend_truncates_input_to_embed_http_max_input_chars(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("EMBED_BACKEND", "openai")
+    monkeypatch.setenv("EMBED_HTTP_MAX_INPUT_CHARS", "300")
+    monkeypatch.setenv("EMBED_MODEL", "text-embedding-3-small")
+    monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:9/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    vec384 = [0.1] * 384
+    mock_resp = MagicMock()
+    mock_resp.raise_for_status = MagicMock()
+    mock_resp.json = MagicMock(return_value={"data": [{"embedding": vec384}]})
+    mock_client = MagicMock()
+    mock_client.__enter__ = MagicMock(return_value=mock_client)
+    mock_client.__exit__ = MagicMock(return_value=False)
+    mock_client.post = MagicMock(return_value=mock_resp)
+    long = "x" * 500
+    with patch("nodes.embeddings.httpx.Client", return_value=mock_client):
+        embedding_vector(long)
+    body = json.loads(mock_client.post.call_args[1]["content"])
+    assert len(body["input"]) == 300
+
+
 def test_config_embed_backend_aliases(monkeypatch: pytest.MonkeyPatch):
     from config import Settings
 

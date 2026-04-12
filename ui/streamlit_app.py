@@ -9,6 +9,8 @@ from typing import Any
 import httpx
 import streamlit as st
 
+from state import coalesce_query_repo_scope
+
 DEFAULT_API = os.environ.get("CODEGRAPH_UI_API_BASE", "http://127.0.0.1:8004")
 DEFAULT_REPO_ID = os.environ.get("CODEGRAPH_REPO_ID", "local")
 DEFAULT_COMMIT_HASH = os.environ.get("CODEGRAPH_COMMIT_HASH", "HEAD")
@@ -448,13 +450,14 @@ def main() -> None:
 
     if run_single:
         t0 = time.perf_counter()
+        eff_repo, eff_commit = coalesce_query_repo_scope(repo_id, commit_hash)
         try:
             data = _post_query(
                 {
                     "question": q,
                     "mode": mode,
-                    "repo_id": repo_id.strip(),
-                    "commit_hash": commit_hash.strip(),
+                    "repo_id": eff_repo,
+                    "commit_hash": eff_commit,
                     "use_llm": use_llm,
                 },
                 api_base,
@@ -467,14 +470,15 @@ def main() -> None:
 
     if run_compare:
         t0 = time.perf_counter()
+        eff_repo, eff_commit = coalesce_query_repo_scope(repo_id, commit_hash)
         try:
             compare: dict[str, dict[str, Any]] = {}
             for m in MODE_ORDER:
                 payload = {
                     "question": q,
                     "mode": m,
-                    "repo_id": repo_id.strip(),
-                    "commit_hash": commit_hash.strip(),
+                    "repo_id": eff_repo,
+                    "commit_hash": eff_commit,
                     "use_llm": (m != "cpu_first"),
                 }
                 compare[m] = _post_query(payload, api_base)
@@ -523,9 +527,21 @@ def main() -> None:
     last = st.session_state.get("last")
     if last:
         st.markdown("---")
+        dbg_scope = last.get("debug") if isinstance(last.get("debug"), dict) else {}
+        eff_r = dbg_scope.get("effective_repo_id") or coalesce_query_repo_scope(repo_id, commit_hash)[0]
+        eff_c = dbg_scope.get("effective_commit_hash") or coalesce_query_repo_scope(repo_id, commit_hash)[1]
         st.caption(
-            f"Single-mode scope → api={api_base.rstrip('/')} | repo_id={repo_id.strip()} | commit_hash={commit_hash.strip()}"
+            f"Single-mode scope → api={api_base.rstrip('/')} | repo_id={eff_r!r} | commit_hash={eff_c!r}"
         )
+        hits = int(last.get("kg_hits") or 0)
+        st.metric("KG hits (last run)", hits)
+        if hits == 0:
+            st.info(
+                "**cpu_first** only returns rows already in Postgres for this **repo_id** + **commit_hash**. "
+                "If the sidebar values do not match your ingest, you will see zero hits. "
+                "Ingest example: `python main.py ingest --project-root <path> --repo-id local --commit-hash HEAD` "
+                "(use the same `--repo-id` and `--commit-hash` here)."
+            )
         st.subheader("Last single-mode answer")
         st.write(last.get("answer", ""))
         st.caption(
