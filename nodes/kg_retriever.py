@@ -15,6 +15,58 @@ HYBRID_SEED_K = 12
 HYBRID_MAX_TOTAL_NODES = 80
 HYBRID_EDGE_LIMIT = 500
 
+_TOKEN_STOP = frozenset(
+    {
+        "this",
+        "that",
+        "it",
+        "there",
+        "here",
+        "who",
+        "calls",
+        "callers",
+        "the",
+        "a",
+        "an",
+        "of",
+        "method",
+        "function",
+        "class",
+    }
+)
+
+_TOKEN_PREFIX = re.compile(
+    r"(?:where\s+is|who\s+calls|callees?\s+of|definition\s+of|what\s+imports|who\s+imports|imports\s+of|"
+    r"(?:classes|subclasses)\s+that\s+inherit|which\s+classes\s+inherit|inherits?\s+from|subclasses?\s+of)\s+"
+    r"([A-Za-z_][\w.]*)",
+    re.I,
+)
+
+_FILE_LIST_PREFIX = re.compile(
+    r"(?:symbols|functions|classes|defs)\s+in(?:\s+file)?\s+(\S+)|what\s+is\s+in\s+file\s+(\S+)",
+    re.I,
+)
+
+
+def _effective_retrieval_mode(state: dict) -> str:
+    """Map ``auto`` → cpu_first for graph/SQL intents, else vector (if pgvector) or cpu_first."""
+    raw = (state.get("mode") or "cpu_first").strip()
+    if raw != "auto":
+        return raw
+    intent_e = (state.get("router_intent") or "semantic").strip()
+    qtype_e = (state.get("query_type") or "semantic").strip()
+    if qtype_e == "structural" or intent_e in (
+        "callers",
+        "callees",
+        "where_defined",
+        "imports",
+        "inherits",
+        "list_symbols",
+        "dependencies",
+    ):
+        return "cpu_first"
+    return "vector_rag" if schema_uses_pgvector() else "cpu_first"
+
 
 def _row_to_node(r: tuple[Any, ...], **extra: Any) -> dict[str, Any]:
     out = {
@@ -26,25 +78,39 @@ def _row_to_node(r: tuple[Any, ...], **extra: Any) -> dict[str, Any]:
         "start_line": r[5],
         "end_line": r[6],
     }
+    if len(r) >= 9:
+        out["signature"] = r[7] or ""
+        out["raw_text"] = r[8] or ""
+    elif len(r) >= 8:
+        out["signature"] = r[7] or ""
     out.update(extra)
     return out
 
 
-def _extract_token(query: str) -> str:
-    m = re.search(
-        r"(?:where is|who calls|callees? of|definition of|what imports|who imports|imports of)\s+([A-Za-z_][\w\.]*)",
-        query,
-        re.I,
-    )
+def _extract_token(query: str, intent: str = "") -> str:
+    q = (query or "").strip()
+    if not q:
+        return ""
+    if intent == "list_symbols":
+        mf = _FILE_LIST_PREFIX.search(q)
+        if mf:
+            return (mf.group(1) or mf.group(2) or "").strip()
+    m = _TOKEN_PREFIX.search(q)
     if m:
-        return m.group(1)
-    return query.strip() or ""
+        tok = m.group(1)
+        if tok.lower() in {"this", "that", "it", "there", "here"}:
+            for cand in reversed(re.findall(r"\b([A-Za-z_][\w.]*)\b", q)):
+                if cand.lower() not in _TOKEN_STOP:
+                    return cand
+            return ""
+        return tok
+    return q.strip()
 
 
 def kg_retriever_node(state: dict) -> dict:
     repo_id = state.get("repo_id", DEFAULT_REPO_ID)
     commit_hash = state.get("commit_hash", "HEAD")
-    mode = (state.get("mode") or "cpu_first").strip()
+    mode = _effective_retrieval_mode(state)
     query = (state.get("query") or "").strip()
     intent = (state.get("router_intent") or "semantic").strip()
     tk = time.perf_counter()
@@ -58,10 +124,23 @@ def kg_retriever_node(state: dict) -> dict:
             "t_after_kg": tk,
         }
 
-    token = _extract_token(query)
-    if not token:
-        token = query
     lower = query.lower()
+    token = _extract_token(query, intent)
+    callerish = (
+        intent in ("callers", "dependencies") or "who calls" in lower or "callers of" in lower
+    )
+    calleeish = intent == "callees" or "callees of" in lower or "calls from" in lower
+    if callerish or calleeish:
+        if not token.strip() or token.lower() in {"this", "that", "it", "there", "here"}:
+            return {
+                "kg_results": [],
+                "kg_hits": 0,
+                "evidence_files": [],
+                "semantic_results": [],
+                "t_after_kg": time.perf_counter(),
+            }
+    if not token:
+        token = query.strip() or ""
     conn = get_conn()
 
     def finish(
@@ -88,72 +167,196 @@ def kg_retriever_node(state: dict) -> dict:
             with conn.cursor() as cur:
                 # --- cpu_first: structural SQL only (no vector) ---
                 if mode == "cpu_first":
-                    if intent == "callers" or "who calls" in lower or "callers of" in lower:
+                    like = f"%{token}%"
+                    if intent in ("callers", "dependencies") or "who calls" in lower or "callers of" in lower:
                         cur.execute(
                             """
-                            SELECT s.id, s.type, s.name, s.fqn, s.file_path, s.start_line, s.end_line
+                            SELECT s.id, s.type, s.name, s.fqn, s.file_path, s.start_line, s.end_line,
+                                   COALESCE(s.signature, ''), COALESCE(s.raw_text, '')
                             FROM kg_edges e
                             JOIN kg_nodes s ON e.src_id = s.id
                             JOIN kg_nodes d ON e.dst_id = d.id
                             WHERE e.repo_id=%s AND e.commit_hash=%s
                               AND e.rel_type='CALLS'
-                              AND (lower(d.name) LIKE lower(%s) OR lower(d.fqn) LIKE lower(%s))
-                            ORDER BY s.file_path, s.start_line
-                            LIMIT 50
-                            """,
-                            (repo_id, commit_hash, f"%{token}%", f"%{token}%"),
-                        )
-                        return finish(cur.fetchall())
-                    if intent == "callees" or "callees of" in lower or "calls from" in lower:
-                        cur.execute(
-                            """
-                            SELECT d.id, d.type, d.name, d.fqn, d.file_path, d.start_line, d.end_line
-                            FROM kg_edges e
-                            JOIN kg_nodes s ON e.src_id = s.id
-                            JOIN kg_nodes d ON e.dst_id = d.id
-                            WHERE e.repo_id=%s AND e.commit_hash=%s
-                              AND e.rel_type='CALLS'
-                              AND (lower(s.name) LIKE lower(%s) OR lower(s.fqn) LIKE lower(%s))
-                            ORDER BY d.file_path, d.start_line
-                            LIMIT 50
-                            """,
-                            (repo_id, commit_hash, f"%{token}%", f"%{token}%"),
-                        )
-                        return finish(cur.fetchall())
-                    if intent == "imports":
-                        cur.execute(
-                            """
-                            SELECT DISTINCT s.id, s.type, s.name, s.fqn, s.file_path, s.start_line, s.end_line
-                            FROM kg_edges e
-                            JOIN kg_nodes s ON e.src_id = s.id
-                            JOIN kg_nodes d ON e.dst_id = d.id
-                            WHERE e.repo_id=%s AND e.commit_hash=%s
-                              AND e.rel_type='IMPORTS'
-                              AND (lower(d.name) LIKE lower(%s) OR lower(d.fqn) LIKE lower(%s)
-                                   OR lower(s.name) LIKE lower(%s) OR lower(s.fqn) LIKE lower(%s))
-                            ORDER BY s.file_path, s.start_line
+                              AND (lower(d.name) = lower(%s) OR lower(d.fqn) = lower(%s)
+                                   OR lower(d.fqn) LIKE lower(%s) OR lower(d.name) LIKE lower(%s))
+                            ORDER BY
+                              CASE
+                                WHEN lower(d.name) = lower(%s) THEN 0
+                                WHEN lower(d.fqn) = lower(%s) THEN 1
+                                WHEN lower(d.fqn) LIKE lower(%s) THEN 2
+                                ELSE 3
+                              END,
+                              s.file_path, s.start_line
                             LIMIT 50
                             """,
                             (
                                 repo_id,
                                 commit_hash,
-                                f"%{token}%",
-                                f"%{token}%",
-                                f"%{token}%",
-                                f"%{token}%",
+                                token,
+                                token,
+                                like,
+                                like,
+                                token,
+                                token,
+                                f"{token}%",
                             ),
+                        )
+                        return finish(cur.fetchall())
+                    if intent == "callees" or "callees of" in lower or "calls from" in lower:
+                        cur.execute(
+                            """
+                            SELECT d.id, d.type, d.name, d.fqn, d.file_path, d.start_line, d.end_line,
+                                   COALESCE(d.signature, ''), COALESCE(d.raw_text, '')
+                            FROM kg_edges e
+                            JOIN kg_nodes s ON e.src_id = s.id
+                            JOIN kg_nodes d ON e.dst_id = d.id
+                            WHERE e.repo_id=%s AND e.commit_hash=%s
+                              AND e.rel_type='CALLS'
+                              AND (lower(s.name) = lower(%s) OR lower(s.fqn) = lower(%s)
+                                   OR lower(s.fqn) LIKE lower(%s) OR lower(s.name) LIKE lower(%s))
+                            ORDER BY
+                              CASE
+                                WHEN lower(s.name) = lower(%s) THEN 0
+                                WHEN lower(s.fqn) = lower(%s) THEN 1
+                                WHEN lower(s.fqn) LIKE lower(%s) THEN 2
+                                ELSE 3
+                              END,
+                              d.file_path, d.start_line
+                            LIMIT 50
+                            """,
+                            (
+                                repo_id,
+                                commit_hash,
+                                token,
+                                token,
+                                like,
+                                like,
+                                token,
+                                token,
+                                f"{token}%",
+                            ),
+                        )
+                        return finish(cur.fetchall())
+                    if intent == "imports":
+                        cur.execute(
+                            """
+                            SELECT DISTINCT s.id, s.type, s.name, s.fqn, s.file_path, s.start_line, s.end_line,
+                                   COALESCE(s.signature, ''), COALESCE(s.raw_text, '')
+                            FROM kg_edges e
+                            JOIN kg_nodes s ON e.src_id = s.id
+                            JOIN kg_nodes d ON e.dst_id = d.id
+                            WHERE e.repo_id=%s AND e.commit_hash=%s
+                              AND e.rel_type='IMPORTS'
+                              AND (lower(d.name) = lower(%s) OR lower(d.fqn) = lower(%s)
+                                   OR lower(s.name) = lower(%s) OR lower(s.fqn) = lower(%s)
+                                   OR lower(d.name) LIKE lower(%s) OR lower(d.fqn) LIKE lower(%s)
+                                   OR lower(s.name) LIKE lower(%s) OR lower(s.fqn) LIKE lower(%s))
+                            ORDER BY
+                              CASE
+                                WHEN lower(d.name) = lower(%s) OR lower(d.fqn) = lower(%s) THEN 0
+                                ELSE 1
+                              END,
+                              s.file_path, s.start_line
+                            LIMIT 50
+                            """,
+                            (
+                                repo_id,
+                                commit_hash,
+                                token,
+                                token,
+                                token,
+                                token,
+                                like,
+                                like,
+                                like,
+                                like,
+                                token,
+                                token,
+                            ),
+                        )
+                        return finish(cur.fetchall())
+                    if intent == "inherits":
+                        cur.execute(
+                            """
+                            SELECT child.id, child.type, child.name, child.fqn, child.file_path,
+                                   child.start_line, child.end_line,
+                                   COALESCE(child.signature, ''), COALESCE(child.raw_text, '')
+                            FROM kg_edges e
+                            JOIN kg_nodes parent ON e.dst_id = parent.id
+                            JOIN kg_nodes child ON e.src_id = child.id
+                            WHERE e.repo_id=%s AND e.commit_hash=%s AND e.rel_type='INHERITS'
+                              AND (lower(parent.name) = lower(%s) OR lower(parent.fqn) = lower(%s)
+                                   OR lower(parent.fqn) LIKE lower(%s) OR lower(parent.name) LIKE lower(%s))
+                            ORDER BY
+                              CASE
+                                WHEN lower(parent.name) = lower(%s) THEN 0
+                                WHEN lower(parent.fqn) = lower(%s) THEN 1
+                                ELSE 2
+                              END,
+                              child.file_path, child.start_line
+                            LIMIT 50
+                            """,
+                            (
+                                repo_id,
+                                commit_hash,
+                                token,
+                                token,
+                                like,
+                                like,
+                                token,
+                                token,
+                            ),
+                        )
+                        return finish(cur.fetchall())
+                    if intent == "list_symbols" and token.strip():
+                        needle = token.strip().replace("\\", "/")
+                        nlike = f"%{needle}%"
+                        cur.execute(
+                            """
+                            SELECT id, type, name, fqn, file_path, start_line, end_line,
+                                   COALESCE(signature, ''), COALESCE(raw_text, '')
+                            FROM kg_nodes
+                            WHERE repo_id=%s AND commit_hash=%s
+                              AND type <> 'file'
+                              AND (lower(file_path) LIKE lower(%s) OR lower(fqn) LIKE lower(%s))
+                            ORDER BY file_path, type, name
+                            LIMIT 100
+                            """,
+                            (repo_id, commit_hash, nlike, nlike),
                         )
                         return finish(cur.fetchall())
                     cur.execute(
                         """
-                        SELECT id, type, name, fqn, file_path, start_line, end_line
+                        SELECT id, type, name, fqn, file_path, start_line, end_line,
+                               COALESCE(signature, ''), COALESCE(raw_text, '')
                         FROM kg_nodes
                         WHERE repo_id=%s AND commit_hash=%s
-                          AND (lower(fqn) LIKE lower(%s) OR lower(name) LIKE lower(%s) OR lower(file_path) LIKE lower(%s))
-                        ORDER BY type, name
+                          AND (lower(fqn) = lower(%s) OR lower(name) = lower(%s)
+                               OR lower(fqn) LIKE lower(%s) OR lower(name) LIKE lower(%s)
+                               OR lower(file_path) LIKE lower(%s))
+                        ORDER BY
+                          CASE
+                            WHEN lower(name) = lower(%s) THEN 0
+                            WHEN lower(fqn) = lower(%s) THEN 1
+                            WHEN lower(fqn) LIKE lower(%s) THEN 2
+                            ELSE 3
+                          END,
+                          type, name
                         LIMIT 50
                         """,
-                        (repo_id, commit_hash, f"%{token}%", f"%{token}%", f"%{token}%"),
+                        (
+                            repo_id,
+                            commit_hash,
+                            token,
+                            token,
+                            like,
+                            like,
+                            like,
+                            token,
+                            token,
+                            f"{token}%",
+                        ),
                     )
                     return finish(cur.fetchall())
 
@@ -278,7 +481,7 @@ def kg_retriever_node(state: dict) -> dict:
                             FROM kg_edges e
                             WHERE e.repo_id=%s AND e.commit_hash=%s
                               AND (e.src_id = ANY(%s) OR e.dst_id = ANY(%s))
-                              AND e.rel_type IN ('CALLS','IMPORTS','CONTAINS')
+                              AND e.rel_type IN ('CALLS','IMPORTS','CONTAINS','INHERITS')
                             LIMIT %s
                             """,
                             (
@@ -332,74 +535,198 @@ def kg_retriever_node(state: dict) -> dict:
                     }
 
                 # --- gpu_first or unknown: structural paths when intent matches, else vector then LIKE ---
-                if intent == "callers" or "who calls" in lower or "callers of" in lower:
+                like_g = f"%{token}%"
+                if intent in ("callers", "dependencies") or "who calls" in lower or "callers of" in lower:
                     cur.execute(
                         """
-                        SELECT s.id, s.type, s.name, s.fqn, s.file_path, s.start_line, s.end_line
+                        SELECT s.id, s.type, s.name, s.fqn, s.file_path, s.start_line, s.end_line,
+                               COALESCE(s.signature, ''), COALESCE(s.raw_text, '')
                         FROM kg_edges e
                         JOIN kg_nodes s ON e.src_id = s.id
                         JOIN kg_nodes d ON e.dst_id = d.id
                         WHERE e.repo_id=%s AND e.commit_hash=%s
                           AND e.rel_type='CALLS'
-                          AND (lower(d.name) LIKE lower(%s) OR lower(d.fqn) LIKE lower(%s))
-                        ORDER BY s.file_path, s.start_line
-                        LIMIT 50
-                        """,
-                        (repo_id, commit_hash, f"%{token}%", f"%{token}%"),
-                    )
-                    return finish(cur.fetchall())
-                if intent == "callees" or "callees of" in lower or "calls from" in lower:
-                    cur.execute(
-                        """
-                        SELECT d.id, d.type, d.name, d.fqn, d.file_path, d.start_line, d.end_line
-                        FROM kg_edges e
-                        JOIN kg_nodes s ON e.src_id = s.id
-                        JOIN kg_nodes d ON e.dst_id = d.id
-                        WHERE e.repo_id=%s AND e.commit_hash=%s
-                          AND e.rel_type='CALLS'
-                          AND (lower(s.name) LIKE lower(%s) OR lower(s.fqn) LIKE lower(%s))
-                        ORDER BY d.file_path, d.start_line
-                        LIMIT 50
-                        """,
-                        (repo_id, commit_hash, f"%{token}%", f"%{token}%"),
-                    )
-                    return finish(cur.fetchall())
-                if intent == "imports":
-                    cur.execute(
-                        """
-                        SELECT DISTINCT s.id, s.type, s.name, s.fqn, s.file_path, s.start_line, s.end_line
-                        FROM kg_edges e
-                        JOIN kg_nodes s ON e.src_id = s.id
-                        JOIN kg_nodes d ON e.dst_id = d.id
-                        WHERE e.repo_id=%s AND e.commit_hash=%s
-                          AND e.rel_type='IMPORTS'
-                          AND (lower(d.name) LIKE lower(%s) OR lower(d.fqn) LIKE lower(%s)
-                               OR lower(s.name) LIKE lower(%s) OR lower(s.fqn) LIKE lower(%s))
-                        ORDER BY s.file_path, s.start_line
+                          AND (lower(d.name) = lower(%s) OR lower(d.fqn) = lower(%s)
+                               OR lower(d.fqn) LIKE lower(%s) OR lower(d.name) LIKE lower(%s))
+                        ORDER BY
+                          CASE
+                            WHEN lower(d.name) = lower(%s) THEN 0
+                            WHEN lower(d.fqn) = lower(%s) THEN 1
+                            WHEN lower(d.fqn) LIKE lower(%s) THEN 2
+                            ELSE 3
+                          END,
+                          s.file_path, s.start_line
                         LIMIT 50
                         """,
                         (
                             repo_id,
                             commit_hash,
-                            f"%{token}%",
-                            f"%{token}%",
-                            f"%{token}%",
-                            f"%{token}%",
+                            token,
+                            token,
+                            like_g,
+                            like_g,
+                            token,
+                            token,
+                            f"{token}%",
                         ),
+                    )
+                    return finish(cur.fetchall())
+                if intent == "callees" or "callees of" in lower or "calls from" in lower:
+                    cur.execute(
+                        """
+                        SELECT d.id, d.type, d.name, d.fqn, d.file_path, d.start_line, d.end_line,
+                               COALESCE(d.signature, ''), COALESCE(d.raw_text, '')
+                        FROM kg_edges e
+                        JOIN kg_nodes s ON e.src_id = s.id
+                        JOIN kg_nodes d ON e.dst_id = d.id
+                        WHERE e.repo_id=%s AND e.commit_hash=%s
+                          AND e.rel_type='CALLS'
+                          AND (lower(s.name) = lower(%s) OR lower(s.fqn) = lower(%s)
+                               OR lower(s.fqn) LIKE lower(%s) OR lower(s.name) LIKE lower(%s))
+                        ORDER BY
+                          CASE
+                            WHEN lower(s.name) = lower(%s) THEN 0
+                            WHEN lower(s.fqn) = lower(%s) THEN 1
+                            WHEN lower(s.fqn) LIKE lower(%s) THEN 2
+                            ELSE 3
+                          END,
+                          d.file_path, d.start_line
+                        LIMIT 50
+                        """,
+                        (
+                            repo_id,
+                            commit_hash,
+                            token,
+                            token,
+                            like_g,
+                            like_g,
+                            token,
+                            token,
+                            f"{token}%",
+                        ),
+                    )
+                    return finish(cur.fetchall())
+                if intent == "imports":
+                    cur.execute(
+                        """
+                        SELECT DISTINCT s.id, s.type, s.name, s.fqn, s.file_path, s.start_line, s.end_line,
+                               COALESCE(s.signature, ''), COALESCE(s.raw_text, '')
+                        FROM kg_edges e
+                        JOIN kg_nodes s ON e.src_id = s.id
+                        JOIN kg_nodes d ON e.dst_id = d.id
+                        WHERE e.repo_id=%s AND e.commit_hash=%s
+                          AND e.rel_type='IMPORTS'
+                          AND (lower(d.name) = lower(%s) OR lower(d.fqn) = lower(%s)
+                               OR lower(s.name) = lower(%s) OR lower(s.fqn) = lower(%s)
+                               OR lower(d.name) LIKE lower(%s) OR lower(d.fqn) LIKE lower(%s)
+                               OR lower(s.name) LIKE lower(%s) OR lower(s.fqn) LIKE lower(%s))
+                        ORDER BY
+                          CASE
+                            WHEN lower(d.name) = lower(%s) OR lower(d.fqn) = lower(%s) THEN 0
+                            ELSE 1
+                          END,
+                          s.file_path, s.start_line
+                        LIMIT 50
+                        """,
+                        (
+                            repo_id,
+                            commit_hash,
+                            token,
+                            token,
+                            token,
+                            token,
+                            like_g,
+                            like_g,
+                            like_g,
+                            like_g,
+                            token,
+                            token,
+                        ),
+                    )
+                    return finish(cur.fetchall())
+                if intent == "inherits":
+                    cur.execute(
+                        """
+                        SELECT child.id, child.type, child.name, child.fqn, child.file_path,
+                               child.start_line, child.end_line,
+                               COALESCE(child.signature, ''), COALESCE(child.raw_text, '')
+                        FROM kg_edges e
+                        JOIN kg_nodes parent ON e.dst_id = parent.id
+                        JOIN kg_nodes child ON e.src_id = child.id
+                        WHERE e.repo_id=%s AND e.commit_hash=%s AND e.rel_type='INHERITS'
+                          AND (lower(parent.name) = lower(%s) OR lower(parent.fqn) = lower(%s)
+                               OR lower(parent.fqn) LIKE lower(%s) OR lower(parent.name) LIKE lower(%s))
+                        ORDER BY
+                          CASE
+                            WHEN lower(parent.name) = lower(%s) THEN 0
+                            WHEN lower(parent.fqn) = lower(%s) THEN 1
+                            ELSE 2
+                          END,
+                          child.file_path, child.start_line
+                        LIMIT 50
+                        """,
+                        (
+                            repo_id,
+                            commit_hash,
+                            token,
+                            token,
+                            like_g,
+                            like_g,
+                            token,
+                            token,
+                        ),
+                    )
+                    return finish(cur.fetchall())
+                if intent == "list_symbols" and token.strip():
+                    needle_g = token.strip().replace("\\", "/")
+                    nlike_g = f"%{needle_g}%"
+                    cur.execute(
+                        """
+                        SELECT id, type, name, fqn, file_path, start_line, end_line,
+                               COALESCE(signature, ''), COALESCE(raw_text, '')
+                        FROM kg_nodes
+                        WHERE repo_id=%s AND commit_hash=%s
+                          AND type <> 'file'
+                          AND (lower(file_path) LIKE lower(%s) OR lower(fqn) LIKE lower(%s))
+                        ORDER BY file_path, type, name
+                        LIMIT 100
+                        """,
+                        (repo_id, commit_hash, nlike_g, nlike_g),
                     )
                     return finish(cur.fetchall())
 
                 if not schema_uses_pgvector():
                     cur.execute(
                         """
-                        SELECT id, type, name, fqn, file_path, start_line, end_line
+                        SELECT id, type, name, fqn, file_path, start_line, end_line,
+                               COALESCE(signature, ''), COALESCE(raw_text, '')
                         FROM kg_nodes
                         WHERE repo_id=%s AND commit_hash=%s
-                          AND (lower(fqn) LIKE lower(%s) OR lower(name) LIKE lower(%s) OR lower(file_path) LIKE lower(%s))
-                        ORDER BY type, name
+                          AND (lower(fqn) = lower(%s) OR lower(name) = lower(%s)
+                               OR lower(fqn) LIKE lower(%s) OR lower(name) LIKE lower(%s)
+                               OR lower(file_path) LIKE lower(%s))
+                        ORDER BY
+                          CASE
+                            WHEN lower(name) = lower(%s) THEN 0
+                            WHEN lower(fqn) = lower(%s) THEN 1
+                            WHEN lower(fqn) LIKE lower(%s) THEN 2
+                            ELSE 3
+                          END,
+                          type, name
                         LIMIT 50
                         """,
-                        (repo_id, commit_hash, f"%{token}%", f"%{token}%", f"%{token}%"),
+                        (
+                            repo_id,
+                            commit_hash,
+                            token,
+                            token,
+                            like_g,
+                            like_g,
+                            like_g,
+                            token,
+                            token,
+                            f"{token}%",
+                        ),
                     )
                     return finish(cur.fetchall())
 

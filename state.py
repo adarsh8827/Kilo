@@ -12,8 +12,9 @@ class AgentState(TypedDict, total=False):
     use_llm: bool
     query_type: str
     router_intent: str
+    router_suggest_llm: bool
     router_confidence: float
-    route_taken: Literal["kg_only", "kg_plus_llm", "clarify"]
+    route_taken: Literal["kg_only", "kg_plus_llm"]
     symbol_candidates: list[dict[str, Any]]
     kg_results: list[dict[str, Any]]
     semantic_results: list[dict[str, Any]]

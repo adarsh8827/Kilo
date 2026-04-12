@@ -60,6 +60,9 @@ def test_fold_trace_maps_phases():
     assert d["gpu_util_pct_after"] == 12.0
     assert "disclaimer" in d
     assert d["latency_e2e_ms"] == 100.0
+    assert isinstance(d.get("gpu_cards"), list) and len(d["gpu_cards"]) == 1
+    assert d["gpu_cards"][0].get("gpu_id") == 2
+    assert isinstance(d.get("performance_interpretation"), str)
 
 
 def test_fold_trace_poll_samples_raise_gpu_during():
@@ -134,6 +137,8 @@ def test_fold_max_util_across_gpus_monitored():
     assert d["gpu_mem_used_mb_during"] == 5000.0
     assert d["api_process_pid"] == 999001
     assert d["demo_gpu_ids"] == [3, 4]
+    assert len(d.get("gpu_cards") or []) == 2
+    assert {c.get("gpu_id") for c in d["gpu_cards"]} == {3, 4}
 
 
 def test_request_poll_sampler_collects_until_stop(monkeypatch):

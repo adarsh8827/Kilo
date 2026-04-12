@@ -84,6 +84,22 @@ def main() -> int:
 
     dump_demo("cpu_first", out1)
 
+    print("\nQuery 1b: auto (structural → cpu_first internally; demo_perf.mode should be 'auto')...")
+    try:
+        out_auto = run_query(
+            "where is router_node defined",
+            DEFAULT_REPO_ID,
+            "HEAD",
+            mode="auto",
+            use_llm=False,
+        )
+        dump_demo("auto", out_auto)
+        dp = (out_auto.get("metrics") or {}).get("demo_perf") or {}
+        if dp.get("mode") != "auto":
+            print(f"  note: demo_perf.mode={dp.get('mode')!r} (expected 'auto' when monitoring folds request mode)")
+    except Exception as e:  # noqa: BLE001
+        print(f"  auto query failed: {e}")
+
     print("\nQuery 2: gpu_first (forces LLM — Ollama on GPU should show activity)...")
     try:
         out2 = run_query(

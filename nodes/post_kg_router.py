@@ -15,12 +15,25 @@ def decide_route_after_kg(
     use_llm: bool,
     query_type: str,
     kg_hits: int,
+    router_suggest_llm: bool = False,
 ) -> Route:
     """Deterministic final route after KG retrieval (see ARCHITECTURE routing table)."""
     m = (mode or "cpu_first").strip()
     structural = query_type == "structural"
 
+    if m == "auto":
+        if use_llm or router_suggest_llm:
+            return "kg_plus_llm"
+        if kg_hits > 0:
+            return "kg_only"
+        if query_type == "semantic":
+            return "kg_plus_llm" if use_llm else "kg_only"
+        return "kg_only"
+
     if m == "gpu_first":
+        # Avoid LLM on empty KG (would mislead or waste tokens); grounded "no evidence" via synthesiser.
+        if kg_hits == 0:
+            return "kg_only"
         return "kg_plus_llm"
     if m == "vector_rag":
         return "kg_plus_llm" if use_llm else "kg_only"
@@ -47,6 +60,7 @@ def post_kg_router_node(state: dict) -> dict:
         use_llm=use_llm,
         query_type=query_type,
         kg_hits=kg_hits,
+        router_suggest_llm=bool(state.get("router_suggest_llm")),
     )
 
     rid = state.get("request_id", "")

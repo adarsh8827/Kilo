@@ -97,15 +97,17 @@ def query(body: dict) -> dict:
     warnings: list[str] = []
     errors: list[str] = []
 
-    if requested_mode not in {"cpu_first", "gpu_first", "vector_rag", "hybrid"}:
+    _modes_ok = {"auto", "cpu_first", "gpu_first", "vector_rag", "hybrid"}
+    if requested_mode not in _modes_ok:
         warnings.append(f"Unknown mode '{requested_mode}', treated as cpu_first.")
+    mode_effective = requested_mode if requested_mode in _modes_ok else "cpu_first"
 
     try:
         out = run_query(
             question,
             repo_id=repo_id,
             commit_hash=commit_hash,
-            mode=requested_mode,
+            mode=mode_effective,
             use_llm=use_llm,
             request_id=request_id,
         )
@@ -177,8 +179,10 @@ def query_stream(body: dict):
     warnings: list[str] = []
     errors: list[str] = []
 
-    if requested_mode not in {"cpu_first", "gpu_first", "vector_rag", "hybrid"}:
+    _modes_ok_s = {"auto", "cpu_first", "gpu_first", "vector_rag", "hybrid"}
+    if requested_mode not in _modes_ok_s:
         warnings.append(f"Unknown mode '{requested_mode}', treated as cpu_first.")
+    mode_effective_s = requested_mode if requested_mode in _modes_ok_s else "cpu_first"
 
     chunk_q: queue.Queue = queue.Queue()
     holder: dict = {}
@@ -192,7 +196,7 @@ def query_stream(body: dict):
                 question,
                 repo_id=repo_id,
                 commit_hash=commit_hash,
-                mode=requested_mode,
+                mode=mode_effective_s,
                 use_llm=use_llm,
                 stream_llm=True,
                 llm_stream_sink=sink,

@@ -98,14 +98,24 @@ def llm_node(state: dict) -> dict:
     evidence = state.get("kg_results", [])[:10]
     use_stream = bool(state.get("stream_llm"))
     sink: StreamSink = state.get("llm_stream_sink")
+    intent = (state.get("router_intent") or "").strip()
 
     if provider == "none":
-        return {"llm_response": "LLM provider disabled; returning KG-grounded answer only.", "t_after_llm": time.perf_counter()}
+        # Empty response lets synthesiser fall back to KG-grounded formatting (same as audit fix).
+        return {"llm_response": "", "llm_skipped_no_provider": True, "t_after_llm": time.perf_counter()}
+
+    ev_lines: list[str] = []
+    for r in evidence:
+        ev_lines.append(
+            f"{r.get('type')}:{r.get('fqn')} @ {r.get('file_path')}:{r.get('start_line')}"
+        )
+    ev_compact = "; ".join(ev_lines) if ev_lines else "(no KG rows)"
 
     prompt = (
-        "Answer using KG evidence first.\n"
+        "Answer using the KG evidence below. Cite symbols and file:line when possible.\n"
+        f"Intent: {intent or 'semantic'}\n"
         f"Question: {q}\n"
-        f"Evidence: {evidence}\n"
+        f"Evidence: {ev_compact}\n"
     )
     gpu_util = None
     streamed = False

@@ -38,6 +38,13 @@ class Settings(BaseSettings):
     env: Literal["development", "production"] = "development"
 
     postgres_dsn: str = "postgresql://postgres:postgres@localhost:5432/codegraph"
+
+    @field_validator("postgres_dsn")
+    @classmethod
+    def _postgres_dsn_non_empty(cls, v: str) -> str:
+        if not (v or "").strip():
+            raise ValueError("postgres_dsn must be non-empty (set POSTGRES_DSN in .env)")
+        return v.strip()
     pgvector_enabled: bool = True
 
     llm_provider: str = "none"  # none|ollama|openai_compatible|local_oss

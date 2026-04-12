@@ -67,6 +67,7 @@ flowchart LR
 
 | Mode | Retrieval bias | Typical use |
 |------|----------------|-------------|
+| `auto` | Picks **`cpu_first`**-style SQL for structural intents; **`vector_rag`** (if pgvector) for semantic; **`post_kg_router`** chooses **`kg_only`** vs **`kg_plus_llm`** from hits + explain/`use_llm` | Default “let the graph decide” (same **`metrics`** / **`demo_perf.mode`** as other modes when monitoring is on) |
 | `cpu_first` | Structural SQL on the graph; **no** vector in this mode | Fast, deterministic symbol/call questions |
 | `gpu_first` | KG first, then **always** LLM | Narration / explanation with evidence |
 | `vector_rag` | pgvector similarity + optional LIKE fallback | “Concept” questions |
@@ -234,7 +235,7 @@ Human-readable output is built by **`_format_agent_response()`** in **`main.py`*
 |------------|--------------------------|
 | **`python main.py query "…"`** (no flags) | **Answer text only** — no metrics (stable for scripts that capture stdout). |
 | **`python main.py query … -v`** / **`--verbose`** | **--- Metrics ---**: `latency_*_ms`, **`cpu_process_time_ms`**, **`evidence_files_count`**, **`gpu_util_hint`**. If **`demo_perf`** is present ( **`DEMO_MONITORING_ENABLED=true`** in `.env` ), an extra **--- demo_perf ---** block lists GPU util **before / during / after**, GPU mem MB snapshots, API CPU % **start / peak / end** (psutil), API RSS MB, **`api_process_pid`**, **`demo_gpu_ids`**, **`gpu_name`**, **`model_name`**, plus other non-duplicate `demo_perf` keys. |
-| **`python main.py chat`** (default, not `--answer-only`) | Same formatted panels as **`query -v`** each turn. |
+| **`python main.py chat`** (default, not `--answer-only`) | With **`rich`**: status line, metrics table, **`/compare`**, **`/bench`**, history (**`/history`**, **`/replay id`**). Otherwise same formatted panels as **`query -v`**. Typo-tolerant builtins and **`/mode`** (see [CLI: **chat**](#cli-chat-interactive)). Use **`--plain`** to skip Rich. |
 | **`--json`** (`query` or `chat`) | Pretty-printed JSON including **`metrics`** and nested **`metrics.demo_perf`** when monitoring is on. |
 
 Set **`DEMO_GPU_IDS`** (comma-separated) so GPU rows in `demo_perf` match the cards you care about (same as Streamlit / API). For field meanings, see the tables above under **`demo_perf`** and **CPU time vs CPU percent**.
@@ -332,7 +333,7 @@ CodeGraphh/
 
 | Area | Responsibility |
 |------|----------------|
-| **`main.py`** | Single **`run_query()`** contract; CLI subcommands; chat loop; optional **`RequestPollSampler`** after graph invoke when demo monitoring + poll interval are on. |
+| **`main.py`** | Single **`run_query()`** contract; CLI subcommands; interactive **`chat`** loop with fuzzy command/mode matching (`difflib`); optional **`RequestPollSampler`** after graph invoke when demo monitoring + poll interval are on. |
 | **`graph.py`** | **`build_graph()`** → compiled **`StateGraph`**: ordered nodes + **`_route_after_post_kg`**; wraps each node with **`_with_demo_monitor`** when **`DEMO_MONITORING_ENABLED`**. |
 | **`db/`** | Connection, schema/migrations-style DDL, SQL helpers used by ingest and **`kg_retriever`**. |
 | **`nodes/`** | Ingest pipeline nodes, LangGraph agent nodes, embedding backends. |
@@ -421,7 +422,7 @@ flowchart LR
 
 1. **Separation of “workflow” vs “business logic”** — `graph.py` only connects nodes; each node file stays testable (e.g. `decide_route_after_kg` in `post_kg_router.py`).  
 2. **Graph-first, then LLM** — Evidence is fetched **before** committing to an LLM call; routing after retrieval avoids promising `kg_only` when there are no hits (unless policy says otherwise).  
-3. **Modes are explicit** — Retrieval behavior differs by `mode` in `kg_retriever.py` so benchmarks can show real differences (`cpu_first` vs `vector_rag` vs `hybrid`).  
+3. **Modes are explicit** — Retrieval behavior differs by `mode` in `kg_retriever.py` so benchmarks can show real differences (`cpu_first` vs `vector_rag` vs `hybrid`). Use **`auto`** when you want retrieval + **`kg_only`/`kg_plus_llm`** chosen from the question and KG hits without hard-coding `cpu_first` vs vector modes.  
 4. **One agent entrypoint** — Avoid duplicating orchestration in `ui/api.py`; call `run_query` so CLI and HTTP stay aligned.  
 5. **Typed state** — `AgentState` documents what flows through the graph and helps when extending nodes.
 
@@ -444,6 +445,19 @@ Use after ingesting the **same** codebase with matching `repo_id` / `commit_hash
 | Callees of `router_node` |
 | What imports `kg_writer`? |
 | Where is `post_kg_router_node` defined? |
+
+### Auto mode (`--mode auto`, `use_llm=false` unless you want the LLM path)
+
+Same questions as above work: structural queries use graph SQL internally; open semantic questions use vector retrieval when pgvector is enabled. **`metrics.demo_perf.mode`** is the requested mode (**`auto`**), so Streamlit / **`GET /metrics/requests`** still show the knob you chose.
+
+| Question | Expected behavior (typical) |
+|----------|-----------------------------|
+| `router_node` | Bare symbol → definition-style SQL → **`kg_only`** with code snippets when `raw_text` exists |
+| `where is router_node defined` | Structural → SQL → **`kg_only`** if hits |
+| `who calls run_query` | Callers SQL → **`kg_only`** listing caller nodes (+ snippets) |
+| `who calls this method run_query` | Resolves symbol **`run_query`** after “this method …” |
+| `postgres database connection settings` | Semantic → vector (if enabled) → **`kg_only`** if hits; else may route to LLM if policy sends **`kg_plus_llm`** |
+| `explain retry orchestration` | **`router_suggest_llm`** → **`kg_plus_llm`** (needs configured LLM) |
 
 ### Semantic / vector (good with `vector_rag` or `hybrid`)
 
@@ -471,6 +485,8 @@ Use after ingesting the **same** codebase with matching `repo_id` / `commit_hash
 ```bash
 python main.py query --repo-id myrepo --commit-hash HEAD --mode cpu_first "who calls run_query"
 python main.py query --repo-id myrepo --commit-hash HEAD --mode cpu_first -v "who calls run_query"
+python main.py query --repo-id myrepo --commit-hash HEAD --mode auto "router_node"
+python main.py query --repo-id myrepo --commit-hash HEAD --mode auto -v "where is router_node defined"
 python main.py query --repo-id myrepo --mode vector_rag "postgres database connection settings"
 python main.py chat --repo-id myrepo --mode hybrid
 ```
@@ -488,7 +504,7 @@ Use **`-v`** / **`--verbose`** (or default **`chat`** panels) to print **latency
    `python main.py ingest --project-root "e:/path/to/repo" --repo-id myrepo --commit-hash HEAD`  
 5. Query / chat / API as above—use the **same `repo_id` / `commit_hash` as step 4**.
 
-**Useful flags:** `--mode`, `--use-llm`, `-v` / **`--verbose`** (metrics + **`demo_perf`** when demo monitoring is on), **`--json`** (full **`metrics`** tree), **`--stream`** (LLM token streaming when the LLM path runs). In chat: `help`, `menu`, `/mode`, `/llm`, `/stream`.
+**Useful flags:** `--mode`, `--use-llm`, `-v` / **`--verbose`** (metrics + **`demo_perf`** when demo monitoring is on), **`--json`** (full **`metrics`** tree), **`--stream`** (LLM token streaming when the LLM path runs). In **`chat`**: same slash words as above; **`--plain`** disables Rich. Rich adds **`/compare`**, **`/bench`**, **`/metrics`**, history — see [CLI: **chat**](#cli-chat-interactive).
 
 **Servers:**
 
@@ -539,6 +555,7 @@ The **ingest** path parses a repo, writes symbols and edges into **PostgreSQL** 
 
 | Mode | Definition (retrieval) | Vector / SQL | LLM tendency |
 |------|------------------------|--------------|----------------|
+| **`auto`** | Resolves to **`cpu_first`** retrieval for structural / graph intents, else **`vector_rag`** when pgvector is on (else **`cpu_first`** LIKE fallback). **`decide_route_after_kg`** may return **`kg_only`** (evidence + code in synthesiser) or **`kg_plus_llm`** (`use_llm`, explain-style phrasing, or semantic with **0** hits). | Mixed (chosen per intent) | **Policy-driven** (not “always LLM”) |
 | **`cpu_first`** | Structural graph SQL only (callers, callees, imports, “where is …”, LIKE on symbols). **No** pgvector query in this mode. | SQL only | **`gpu_first` is not this mode** — LLM only if **`post_kg_router`** returns **`kg_plus_llm`** (e.g. semantic question + `use_llm`, or structural with **0** KG hits + `use_llm`). |
 | **`gpu_first`** | Retrieval: **structural** SQL when intent matches (callers / callees / imports); otherwise **vector** (if pgvector enabled) then **LIKE** fallback (`kg_retriever.py` “gpu_first or unknown” branch). | Mixed SQL + optional vector | **Always** **`kg_plus_llm`** after KG (needs a configured LLM provider). Name is a product knob, not “GPU inside Postgres”. |
 | **`vector_rag`** | pgvector similarity over `kg_nodes.embedding`, with SQL/LIKE fallback when needed. | Primary: **vector** | **`kg_plus_llm`** if **`--use-llm`**, else **`kg_only`**. |
@@ -605,6 +622,7 @@ Field-by-field metric definitions: [Metrics and monitoring reference](#metrics-a
 
 | Goal | Suggested `mode` | Example question |
 |------|------------------|-------------------|
+| Let the stack pick SQL vs vector + KG vs LLM | **`auto`** | `router_node` / `who calls run_query` / `postgres database connection settings` |
 | Symbol / call graph | `cpu_first` | `Who calls run_query?` |
 | Natural-language “concepts” in code | `vector_rag` or `hybrid` | `Postgres database connection settings` |
 | Narrated answer with LLM | `gpu_first` (+ configured LLM) | `How does the LangGraph pipeline wire router and retriever?` |
@@ -623,16 +641,17 @@ From repo root **`CodeGraphh/`** (Windows **PowerShell**: use **`;`** instead of
 | Create / migrate DB schema | `python db/schema.py` |
 | Ingest a project | `python main.py ingest --project-root "e:/path/to/repo" --repo-id myrepo --commit-hash HEAD` |
 | Query (answer only) | `python main.py query --repo-id myrepo --commit-hash HEAD --mode cpu_first "who calls run_query"` |
+| Query (**auto** + verbose / demo_perf) | `python main.py query --repo-id myrepo --commit-hash HEAD --mode auto -v "where is router_node defined"` (set **`DEMO_MONITORING_ENABLED=true`** for GPU/API rows) |
 | Query + metrics / `demo_perf` | add **`-v`**; set **`DEMO_MONITORING_ENABLED=true`** in `.env` for GPU/API CPU block |
 | Query JSON | `python main.py query --repo-id myrepo --json "…"` |
-| Interactive CLI | `python main.py chat --repo-id myrepo --mode hybrid` |
+| Interactive CLI | `python main.py chat --repo-id myrepo --mode hybrid` (typo-friendly **`help`** / **`/mode`** / mode names; see [CLI: **chat**](#cli-chat-interactive)) |
 | Entry point alias | `codegraph-langgraph query --help` |
 | Verify KG counts | `python -m tools.verify_kg --repo-id myrepo --commit-hash HEAD` |
 | API server | `python -m uvicorn ui.api:app --host 127.0.0.1 --port 8004` (set **`PYTHONPATH`** to repo root if imports fail) |
 | Streamlit UI | `streamlit run ui/streamlit_app.py --server.address 127.0.0.1 --server.port 8501` |
 | WSL helper script | `wsl bash tools/wsl_serve.sh` (see script header; venv + bind **0.0.0.0**) |
-| Demo monitoring smoke | `python -m tools.demo_perf_smoke` |
-| Unit tests | `$env:PYTHONPATH="e:/path/to/CodeGraphh"; pytest -q tests/unit` |
+| Demo monitoring smoke | `python -m tools.demo_perf_smoke` (runs **`cpu_first`**, **`auto`**, **`gpu_first`** when DB + optional LLM are up) |
+| Unit tests | `$env:PYTHONPATH="e:/path/to/CodeGraphh"; pytest -q tests/unit` (includes **`tests/unit/test_chat_cli.py`** for chat fuzzy matching) |
 | Wheel build | `python -m build --wheel` |
 | Benchmarks | `python -m evaluation.benchmark_runner --repo-id myrepo --commit-hash HEAD` |
 
@@ -681,7 +700,7 @@ Always pass the **same** **`--repo-id`** / **`--commit-hash`** you used for **in
 
 | Flag | Purpose |
 |------|---------|
-| `--mode` | `cpu_first` \| `gpu_first` \| `vector_rag` \| `hybrid` |
+| `--mode` | `auto` \| `cpu_first` \| `gpu_first` \| `vector_rag` \| `hybrid` |
 | `--use-llm` | Allow LLM route when policy permits |
 | `-v` / `--verbose` | Answer + routing + KG + metrics (+ **`demo_perf`** if **`DEMO_MONITORING_ENABLED=true`**) |
 | `--json` | Pretty-printed JSON (`metrics`, `kg_results`, …) |
@@ -691,6 +710,10 @@ Always pass the **same** **`--repo-id`** / **`--commit-hash`** you used for **in
 # Structural (symbol / graph)
 py -3 main.py query --repo-id local --commit-hash HEAD --mode cpu_first "where is router_node defined"
 py -3 main.py query --repo-id local --commit-hash HEAD --mode cpu_first -v "who calls run_query"
+
+# Auto (structural → graph SQL; semantic → vector if pgvector; metrics.demo_perf.mode stays "auto")
+py -3 main.py query --repo-id local --commit-hash HEAD --mode auto -v "router_node"
+py -3 main.py query --repo-id local --commit-hash HEAD --mode auto --json "who calls run_query"
 
 # Semantic / vectors (needs indexed embeddings + pgvector as configured)
 py -3 main.py query --repo-id local --commit-hash HEAD --mode vector_rag "postgres embedding vector similarity"
@@ -715,7 +738,28 @@ codegraph-langgraph query --help
 py -3 main.py chat --repo-id local --commit-hash HEAD --mode cpu_first
 ```
 
-Inside the loop: natural-language questions; **`help`**, **`menu`**; **`/mode cpu_first`**, **`/llm on`**, **`/stream on`**; **`exit`** to quit.
+**Rich console (default):** when the **`rich`** package is installed and you do **not** pass **`--plain`**, chat uses a **Rich** loop (`cli_rich.py`): status line (repo, commit, mode, LLM, stream, metrics toggle), **Answer** panel, per-turn **Query metrics** table (route, intent, `kg_hits`, latencies, `cpu_process_time_ms`, **`gpu_util_pct_during`** from **`demo_perf`** when demo monitoring is on, else **n/a**), and **session history** ids. Use **`--plain`** for the legacy **`input()` / print** chat (same **`run_query`** backend).
+
+**Operator commands (Rich chat, also documented in `help`):**
+
+| Command | Behavior |
+|---------|----------|
+| **`/compare`** *question* / **`/matrix`** *question* | Runs the same question through **`run_query`** for **`cpu_first`**, **`auto`**, **`gpu_first`**, **`vector_rag`**, **`hybrid`** (uses current **`use_llm`** / **`--stream`** for every run). Prints a comparison table and marks the fastest **`latency_e2e_ms`**. |
+| **`/bench`** | Runs **`evaluation.benchmark_runner.run_benchmark`** (loads **`evaluation/benchmark_queries.yaml`**) and prints global + **per-mode** aggregates (**`p50_e2e_ms`**, **`p90_e2e_ms`**, **`avg_kg_ms`**, **`avg_llm_ms`**, **`avg_kg_hits`**, **`fraction_kg_only`**, route counts) plus a short **`interpretation`** block. |
+| **`/metrics on`** / **`off`** | Toggles the post-query metrics table. |
+| **`/history`** | Table of session rows: id, mode, route, e2e ms, kg hits, question. |
+| **`/last`** | Prints the most recent history row. |
+| **`/replay`** *id* | Re-runs the stored question with **current** mode / LLM / stream settings. |
+
+**Natural language:** type a question **without** a leading **`/`** (anything that is not a built-in word or slash command is sent to **`run_query`**).
+
+**Built-in words** (single token, short lines): **`help`**, **`?`**, **`settings`**, **`menu`**, **`exit`** / **`quit`** / **`bye`**. Common misspellings are mapped (e.g. **`hlp`** → help, **`exsit`** → exit) with a one-line **(read … as …)** hint when the match was fuzzy.
+
+**Slash commands:** **`/mode`**, **`/llm`**, **`/stream`**, **`/help`**, **`/settings`**, **`/menu`**. The first token is fuzzy-matched (e.g. **`/modem`** → **`/mode`**). **`/mode`** accepts **`auto`**, **`cpu_first`**, **`gpu_first`**, **`vector_rag`**, **`hybrid`** with fuzzy correction on the mode name. **`/llm`** and **`/stream`** take **`on`** / **`off`** (with light fuzzy matching). Unknown **`/…`** commands print **Did you mean …?** or a short list of valid slash verbs.
+
+**`menu`** opens a numbered picker: **`1`–`5`** set **`cpu_first`** … **`hybrid`** and **`auto`**; **`6`** toggles LLM for subsequent turns; **`0`** / **`back`** / **`q`** (and close typos like **`bac`**) leave the menu. Type **`help`** in chat for the in-app summary.
+
+**Graph edge `INHERITS`:** ingest emits subclass → base edges for class bases (Tree-sitter + regex fallback). **Re-ingest** after upgrading so inheritance questions (**`which classes inherit X`**) hit **`INHERITS`** SQL in the retriever.
 
 ### Backend (FastAPI)
 
@@ -730,7 +774,17 @@ Query (example body):
 
 ```powershell
 curl.exe -s -X POST http://127.0.0.1:8004/query -H "Content-Type: application/json" -d "{\"question\":\"where is router_node defined\",\"repo_id\":\"local\",\"commit_hash\":\"HEAD\",\"mode\":\"cpu_first\",\"use_llm\":false}"
+curl.exe -s -X POST http://127.0.0.1:8004/query -H "Content-Type: application/json" -d "{\"question\":\"router_node\",\"repo_id\":\"local\",\"commit_hash\":\"HEAD\",\"mode\":\"auto\",\"use_llm\":false}"
 ```
+
+In **Windows PowerShell**, `curl.exe -d "{...}"` often breaks JSON quoting; use **`Invoke-RestMethod`** instead:
+
+```powershell
+Invoke-RestMethod -Uri "http://127.0.0.1:8004/query" -Method Post -ContentType "application/json" `
+  -Body '{"question":"router_node","repo_id":"local","commit_hash":"HEAD","mode":"auto","use_llm":false}'
+```
+
+Response JSON includes **`metrics`** (latency fields) and, when **`DEMO_MONITORING_ENABLED=true`**, **`metrics.demo_perf`** with **`mode`** set to the requested mode (including **`auto`**).
 
 Other routes: **`GET /metrics`**, **`GET /metrics/live`**, **`GET /metrics/requests`**, **`POST /query/stream`** (see `ui/api.py`).
 

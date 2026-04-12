@@ -40,6 +40,30 @@ def default_extract_symbols(
     return ExtractResult(nodes=[node], edges=[])
 
 
+def _extract_class_base_names(class_node, text_fn, ident_fn) -> list[str]:
+    """Parse superclass names from a class_definition / class_declaration AST node."""
+    bases: list[str] = []
+    for ch in getattr(class_node, "children", []) or []:
+        ct = getattr(ch, "type", "")
+        if ct == "argument_list":
+            for arg in getattr(ch, "children", []) or []:
+                at = getattr(arg, "type", "")
+                if at in ("identifier", "type_identifier", "attribute", "scoped_type_identifier"):
+                    name = ident_fn(arg).strip()
+                    if name and name not in bases:
+                        bases.append(name)
+                elif at == ",":
+                    continue
+        elif ct in ("type_parameter", "class_heritage", "superclasses"):
+            for sub in getattr(ch, "children", []) or []:
+                st = getattr(sub, "type", "")
+                if st in ("identifier", "type_identifier", "attribute", "scoped_type_identifier"):
+                    name = ident_fn(sub).strip()
+                    if name and name not in bases:
+                        bases.append(name)
+    return bases
+
+
 def generic_tree_sitter_extract(
     *,
     language: str,
@@ -141,6 +165,39 @@ def generic_tree_sitter_extract(
                 }
                 # file CONTAINS symbol
                 edges.append({"file_path": rel_path, "src_fqn": file_fqn, "dst_fqn": fqn, "rel_type": "CONTAINS", "line_no": node.start_point[0] + 1})
+                if kind == "class":
+                    for base in _extract_class_base_names(node, _text, _identifier):
+                        bn = base.strip()
+                        if not bn or bn in {"object", "ABC", "Protocol", "Generic", "TypedDict", "Enum"}:
+                            continue
+                        base_fqn = f"{file_fqn}::{bn}"
+                        if base_fqn not in symbol_nodes:
+                            symbol_nodes[base_fqn] = {
+                                "repo_id": repo_id,
+                                "commit_hash": commit_hash,
+                                "language": language,
+                                "type": "symbol_ref",
+                                "name": bn,
+                                "fqn": base_fqn,
+                                "file_path": rel_path,
+                                "start_line": node.start_point[0] + 1,
+                                "end_line": node.end_point[0] + 1,
+                                "signature": bn,
+                                "doc": "",
+                                "raw_text": "",
+                                "summary": "",
+                                "layer": "symbol_ref",
+                                "embedding": None,
+                            }
+                        edges.append(
+                            {
+                                "file_path": rel_path,
+                                "src_fqn": fqn,
+                                "dst_fqn": base_fqn,
+                                "rel_type": "INHERITS",
+                                "line_no": node.start_point[0] + 1,
+                            }
+                        )
             current_scope = fqn
         elif ntype in call_node_types and current_scope:
             callee = _identifier(node)
@@ -252,6 +309,34 @@ def _fallback_regex_extract(
             name = m_class.group(1)
             fqn = add_symbol("class", name, i, i, s)
             scopes.append((i, min(len(lines), i + 200), fqn))
+            m_bases = re.search(r"\(([^)]*)\)", s)
+            if m_bases and m_bases.group(1).strip():
+                for part in m_bases.group(1).split(","):
+                    bn = part.strip().split(".")[-1].strip()
+                    if not bn or bn in {"object", "ABC"}:
+                        continue
+                    base_fqn = f"{file_fqn}::{bn}"
+                    if base_fqn not in symbols:
+                        symbols[base_fqn] = {
+                            "repo_id": repo_id,
+                            "commit_hash": commit_hash,
+                            "language": language,
+                            "type": "symbol_ref",
+                            "name": bn,
+                            "fqn": base_fqn,
+                            "file_path": rel_path,
+                            "start_line": i,
+                            "end_line": i,
+                            "signature": bn,
+                            "doc": "",
+                            "raw_text": "",
+                            "summary": "",
+                            "layer": "symbol_ref",
+                            "embedding": None,
+                        }
+                    edges.append(
+                        {"file_path": rel_path, "src_fqn": fqn, "dst_fqn": base_fqn, "rel_type": "INHERITS", "line_no": i}
+                    )
             continue
         fn_name = None
         for m in (m_py_fn, m_js_fn, m_java_fn, m_arrow):

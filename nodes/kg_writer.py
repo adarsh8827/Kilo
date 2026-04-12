@@ -28,6 +28,8 @@ def kg_writer_node(state: dict[str, Any]) -> dict[str, Any]:
     node_ids = queries.resolve_node_ids(repo_id, commit_hash, [n["fqn"] for n in nodes if n.get("fqn")])
 
     edges_by_file: dict[str, list[dict[str, Any]]] = {}
+    # POC: skip edges when src/dst FQNs are missing from node_ids (unresolved this ingest).
+    # Improving resolution requires extractor/heuristic work and re-ingest — not a DB schema change.
     for edge in edges:
         src_fqn = edge.get("src_fqn")
         dst_fqn = edge.get("dst_fqn")

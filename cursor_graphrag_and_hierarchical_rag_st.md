@@ -1,705 +1,5 @@
 # GraphRAG and hierarchical RAG strategies
-_Exported on 4/12/2026 at 15:23:51 GMT+5:30 from Cursor (3.0.16)_
-
----
-
-**User**
-
-Run both fe  and be
-
----
-
-**Cursor**
-
-Checking ports 8004 and 8501, then starting the API and Streamlit.
-
-
-
-Retrying with full permissions after the sandbox blocked startup on Windows.
-
-
-
-Cursor’s terminal sandbox on your Windows machine is blocking background processes from starting here, so the servers didn’t actually launch from this session. Use these commands locally (two terminals).
-
-### Terminal 1 — backend (FastAPI)
-
-```powershell
-cd e:\AnyhtonLLM\CodeGraphh
-$env:PYTHONPATH = "e:\AnyhtonLLM\CodeGraphh"
-python -m uvicorn ui.api:app --host 127.0.0.1 --port 8004
-```
-
-Open: **http://127.0.0.1:8004/docs**
-
-### Terminal 2 — frontend (Streamlit)
-
-```powershell
-cd e:\AnyhtonLLM\CodeGraphh
-$env:PYTHONPATH = "e:\AnyhtonLLM\CodeGraphh"
-streamlit run ui/streamlit_app.py --server.address 127.0.0.1 --server.port 8501
-```
-
-Open: **http://127.0.0.1:8501**
-
-### Point the UI at the API
-
-`streamlit_app.py` defaults the API base to **port 8003**. Either set:
-
-```powershell
-$env:CODEGRAPH_UI_API_BASE = "http://127.0.0.1:8004"
-```
-
-before `streamlit run`, or in the sidebar set **API base URL** to `http://127.0.0.1:8004`.
-
-If something is already bound to **8004** or **8501**, stop it first:
-
-```powershell
-netstat -ano | findstr ":8004"
-netstat -ano | findstr ":8501"
-Stop-Process -Id <PID> -Force
-```
-
-I can change the Streamlit default API base to **8004** in the repo so it matches uvicorn out of the box—say if you want that.
-
----
-
-**User**
-
-@CodeGraph_Agent_Dev_Guide.pdf  check if everything is implemented or not ?
-
----
-
-**Cursor**
-
-PDF isn't in the workspace; using the repo's parity doc and verifying the codebase against it.
-
-
-
-I don’t have access to **`CodeGraph_Agent_Dev_Guide.pdf`** itself: there are **no `.pdf` files** under `e:\AnyhtonLLM\CodeGraphh`, and the companion file mentioned in older notes — **`docs/CodeGraph_Agent_Dev_Guide_Parity.md`** — is **not in the repo** either.
-
-So this is a **parity check against what the guide-style spec usually contains** (and what your own **README** / **ARCHITECTURE_AND_RUNBOOK** describe as the target), verified against the **current code**.
-
-### Implemented (aligned with the LangGraph + Postgres + Tree-sitter POC)
-
-| Area | Evidence |
-|------|----------|
-| **LangGraph pipeline** | `graph.py`: router → KG retriever → post-KG router → optional LLM → synthesiser |
-| **Postgres KG schema** | `db/schema.py`: `kg_nodes`, `kg_edges`, `ingest_log`; optional pgvector + fallback without `vector` type |
-| **Structural + vector + hybrid retrieval** | `nodes/kg_retriever.py` for `cpu_first`, `vector_rag`, `hybrid`, `gpu_first` |
-| **Post-KG routing** | `nodes/post_kg_router.py` (`kg_only` / `kg_plus_llm`) |
-| **Tree-sitter, multi-language extractors** | `nodes/extractors/*.py` (Python, JS/TS, Go, Java, Rust, C/C++, C#, Ruby, PHP, …) |
-| **Ingest → AST → writer** | `main.py` ingest path; `nodes/ingest.py`, `ast_builder.py`, `kg_writer.py`, `db/queries.py` |
-| **LLM integration** | `nodes/llm_node.py` + providers in config (`ollama`, `openai_compatible`, `local_oss`) |
-| **API + UI** | `ui/api.py` (`/query`, `/query/stream`, metrics); `ui/streamlit_app.py` |
-| **Telemetry / demo monitoring** | Latencies in `synthesiser.py`; optional GPU/CPU sampling in `monitoring/` when `DEMO_MONITORING_ENABLED=true` |
-| **Benchmarks / eval helpers** | `evaluation/` |
-
-### Partially implemented or spec drift
-
-| Topic | Status |
-|--------|--------|
-| **Embeddings “like MiniLM”** | Config names `embed_model` / `embed_provider`, but **`nodes/embeddings.py` uses a deterministic hash embedding**, not **sentence-transformers** or **OpenAI** (`embed_provider` is **not used** elsewhere in code). |
-| **Confidence-driven routing / thresholds** | `confidence_threshold` and `semantic_similarity_threshold` exist in **`config.py`** but are **not referenced** under `nodes/` (no wiring in router/retriever). |
-| **`clarify` route** | **`state.py`** allows `route_taken: … "clarify"`, but **no node sets `clarify`** — graph always uses `kg_only` or `kg_plus_llm`. |
-
-### Likely not implemented (if the PDF calls these out explicitly)
-
-| Topic | Status |
-|--------|--------|
-| **`llm_only` mode** (skip KG, talk to LLM only) | **Not** in `main.py` / `ui/api.py` mode sets (only the four modes). |
-| **Multi-GPU `DEMO_GPU_ID=0,1,2,3`** as first-class metrics | **`config.py` still has `demo_gpu_id: int`** — single index only in settings. |
-| **Python 3.11+** if the PDF mandates it | **`pyproject.toml`**: `requires-python = ">=3.10"`. |
-
-### What you can do next
-
-1. **Drop the PDF into the repo** (e.g. `docs/CodeGraph_Agent_Dev_Guide.pdf`) or paste its **table of contents / checklist**, and I can map **section → file** line by line.  
-2. If you want the missing parity doc back, say so in **agent mode** and I can add **`docs/CodeGraph_Agent_Dev_Guide_Parity.md`** generated from the PDF outline + this audit.
-
-**Bottom line:** the **core** of the dev-guide-style stack (LangGraph, Postgres KG, pgvector paths, Tree-sitter ingest, modes, API/UI, metrics) is **implemented**. Gaps vs a strict reading of the PDF are mostly **embedding quality (real MiniLM/OpenAI)**, **threshold/clarify routing**, and **nice-to-haves** (`llm_only`, multi-GPU demo IDs) unless the PDF only requires the POC subset described in **ARCHITECTURE_AND_RUNBOOK.md**—in that case you’re largely aligned aside from **embeddings** and **unused config thresholds / clarify**.
-
----
-
-**User**
-
-query_failed: relation "kg_nodes" does not exist LINE 3: FROM kg_nodes ^
-
----
-
-**Cursor**
-
-That error means PostgreSQL has **no table named `kg_nodes`** in the database you’re connected to—so either the schema was **never applied**, **`init_schema()` failed** earlier (e.g. pgvector), or **`POSTGRES_DSN` points at a different DB** than the one you think.
-
-### What to do
-
-1. **Confirm DSN**  
-   Same `POSTGRES_DSN` / `.env` as the API/CLI process that runs the query.
-
-2. **Create tables**  
-   From the repo root, with `PYTHONPATH` set to the project root:
-
-   ```text
-   python -c "from db.schema import init_schema; init_schema()"
-   ```
-
-   Or run a full ingest (which calls `init_schema()` first):
-
-   ```text
-   python -m main ingest --project-root <path> --repo-id local --commit-hash HEAD
-   ```
-
-3. **If `init_schema()` errors on pgvector**  
-   Your codebase may fall back to a schema **without** the `vector` extension (`PGVECTOR_ENABLED=false` or automatic fallback in `db/schema.py`). Until `init_schema()` completes successfully, **`kg_nodes` will not exist**.
-
-4. **Verify**
-
-   ```text
-   python -m tools.verify_kg
-   ```
-
-   (or connect with `psql` and `\dt` and look for `kg_nodes`.)
-
-### Code context
-
-- Tables are defined in `db/schema.py` (`kg_nodes`, `kg_edges`, `ingest_log`).
-- Queries hit `kg_nodes` from `nodes/kg_retriever.py` (and elsewhere).
-
-If the API is supposed to auto-init on startup, that only helps **after** a successful `init_schema()` on that same DSN; a failed init still leaves you with no `kg_nodes`.
-
-I'm in **Ask mode** and can’t run commands or edit files on your machine. If you want this wired or verified automatically, switch to **Agent mode**.
-
----
-
-**User**
-
-@c:\Users\Asus\.cursor\projects\e-AnyhtonLLM-CodeGraphh\terminals\5.txt:51-57 
-
----
-
-**Cursor**
-
-Here’s what that output means and what to do next.
-
-### What happened
-
-1. **`init_schema()` tried the normal path** — `CREATE EXTENSION vector` + `VECTOR(384)` on `kg_nodes`.
-
-2. **Postgres rejected pgvector** —  
-   `extension "vector" has no installation script nor update path for version "0.8.2"`  
-   That usually means the **`vector` extension is registered in `pg_extension` (or catalog) as 0.8.2**, but the **files on disk for that Postgres install don’t match** (wrong pgvector build for your server version, incomplete install, or mixed upgrade).
-
-3. **Your code fell back** — Tables were created with **`embedding` as `double precision[]`** instead of pgvector’s `vector` type. So **`kg_nodes` exists now** and structural / `LIKE` paths work; **`vector_rag` / `hybrid` semantic distance** won’t use `<=>`; they use the **LIKE fallback** until pgvector is fixed.
-
-### If you want real pgvector again
-
-- **Reinstall pgvector** for **this exact Postgres major.minor** (Windows: same PG version as your service).  
-- Or use **Docker** image that ships a matching Postgres + pgvector (e.g. `pgvector/pgvector:pg16`).  
-- After a clean install, in `psql`: `DROP EXTENSION IF EXISTS vector CASCADE;` (only if you’re OK dropping dependent objects), then `CREATE EXTENSION vector;` and re-run **`init_schema()`** — or migrate from `double precision[]` to `vector` (that’s a separate schema change if you already have data).
-
-### If you’re fine without vectors for now
-
-- **Nothing else required** for `cpu_first` / graph queries: tables are there.  
-- **Ingest and query** as usual; just expect **weaker semantic retrieval** until pgvector is fixed.
-
-I’m in **Ask mode** and can’t run repair steps on your machine; in **Agent mode** I could help adjust scripts or docs, not replace your Postgres/pgvector install.
-
----
-
-**User**
-
-psql -U postgres -h localhost -p 5432 -d codegraph this is my psotgres 
-
----
-
-**Cursor**
-
-That matches a typical local setup. CodeGraph uses the same database if your **`.env`** / **`POSTGRES_DSN`** points at it, for example:
-
-`postgresql://postgres:<password>@localhost:5432/codegraph`
-
-### Quick checks in `psql`
-
-After you connect:
-
-```sql
-\dt
-```
-
-You should see **`kg_nodes`**, **`kg_edges`**, **`ingest_log`** if `init_schema()` finished (including the no-pgvector fallback).
-
-```sql
-SELECT extname, extversion FROM pg_extension WHERE extname = 'vector';
-```
-
-- **No row** → extension not installed/active.  
-- **Row with errors when you `CREATE EXTENSION vector`** → broken/mismatched pgvector (like your 0.8.2 message).
-
-```sql
-SELECT column_name, data_type, udt_name
-FROM information_schema.columns
-WHERE table_schema = 'public' AND table_name = 'kg_nodes' AND column_name = 'embedding';
-```
-
-- **`udt_name` = `vector`** → full pgvector path.  
-- **`_float8` / array** → fallback **`double precision[]`** (semantic search uses LIKE fallback in app).
-
-### If queries still fail
-
-- Confirm the **running API/CLI** uses the same host/port/db/user as this `psql` (same `POSTGRES_DSN`).  
-- Mismatch (e.g. different database name or user) is a common reason for “relation does not exist” even when `psql` looks fine.
-
-I’m in **Ask mode**; I can’t run `psql` or edit `.env` for you. If you want the project default DSN documented to match this exactly, switch to **Agent mode**.
-
----
-
-**User**
-
-@c:\Users\Asus\.cursor\projects\e-AnyhtonLLM-CodeGraphh\terminals\5.txt:69-83 
-
----
-
-**Cursor**
-
-Here’s what that output means:
-
-### Tables are present
-`kg_nodes`, `kg_edges`, and `ingest_log` exist in **`codegraph`**. So the earlier **“relation kg_nodes does not exist”** error was almost certainly from **before** `init_schema()` ran, or from the app using a **different database/DSN** than this one.
-
-### No `vector` extension
-`pg_extension` has **no row** for `vector`, so **pgvector is not installed (or not created) in this database**. That matches the fallback path: schema without `CREATE EXTENSION vector`, with **`embedding` stored as `double precision[]`**.
-
-### For the app
-- **Structural / `cpu_first` graph queries** should work **if** `POSTGRES_DSN` points at this same DB (`…/codegraph`).
-- **`vector_rag` / `hybrid`** won’t use real vector similarity in Postgres until you install a working **pgvector** build for your Postgres version and migrate (or recreate) the `embedding` column as `vector`.
-
-### Optional check in `psql`
-```sql
-SELECT udt_name
-FROM information_schema.columns
-WHERE table_schema = 'public' AND table_name = 'kg_nodes' AND column_name = 'embedding';
-```
-Expect **`_float8`** (array) in fallback mode, not **`vector`**.
-
-If anything still fails, compare **`POSTGRES_DSN`** in `.env` to `psql -h localhost -p 5432 -d codegraph -U postgres` (same db name, user, host, port).
-
----
-
-**User**
-
-@c:\Users\Asus\.cursor\projects\e-AnyhtonLLM-CodeGraphh\terminals\5.txt:87-98 
-
----
-
-**Cursor**
-
-Two separate issues showed up in that session:
-
-### 1. **`codegraph-#` continuation prompt**
-That means **psql thought the previous statement wasn’t finished** (often a missing `;` or an unclosed quote). The lines starting with `FROM` / `WHERE` were treated as **more of the same command**, not a new one, so `SELECT udt_name` never matched a full `SELECT … FROM …`.
-
-**Fix:** Press `Ctrl+C` once to cancel the stuck buffer, get back to `codegraph=#`, then run a **single** statement ending with **`;`**.
-
-### 2. **Spaces matter**
-`udt_nameFROM` and `columnsWHERE` are invalid; SQL needs spaces (or newlines) between tokens.
-
-### **Copy-paste this as one block**
-
-```sql
-SELECT data_type, udt_name
-FROM information_schema.columns
-WHERE table_schema = 'public'
-  AND table_name = 'kg_nodes'
-  AND column_name = 'embedding';
-```
-
-**Interpretation:**
-
-- **`udt_name` = `vector`** → pgvector column.  
-- **`data_type` = `ARRAY`**, **`udt_name` = `_float8`** → `double precision[]` (your no-pgvector fallback).
-
-One line also works:
-
-```sql
-SELECT data_type, udt_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'kg_nodes' AND column_name = 'embedding';
-```
-
----
-
-**User**
-
-@c:\Users\Asus\.cursor\projects\e-AnyhtonLLM-CodeGraphh\terminals\5.txt:103-111 
-
----
-
-**Cursor**
-
-That result is exactly what we expect for the **no-pgvector fallback**:
-
-| Column | Meaning |
-|--------|--------|
-| **`data_type` = `ARRAY`** | The column is a PostgreSQL array. |
-| **`udt_name` = `_float8`** | Under the hood it’s **`double precision[]`** (float8 array), not pgvector’s **`vector`** type. |
-
-So:
-
-- **Graph / structural / `cpu_first`** paths that only need `kg_nodes` rows work with this schema.
-- **App code** that uses `<=>` and `::vector` is disabled for similarity when `schema_uses_pgvector()` is false; **`vector_rag` / `hybrid`** use **LIKE-style** fallback instead of true ANN search.
-
-To get real **pgvector** similarity later you’d need a working **`CREATE EXTENSION vector`** for your Postgres build, then migrate `embedding` from `double precision[]` to **`vector(384)`** (and re-ingest or convert data). Until then, this layout is intentional and consistent with your `init_schema()` message.
-
----
-
-**User**
-
-give what all db commadns are needed
-
----
-
-**Cursor**
-
-Here’s a practical **Postgres / psql command cheat sheet** for this project (database `codegraph`, user `postgres`). Run these in order when you’re debugging or setting up.
-
----
-
-### 1. Connect
-
-```bash
-psql -U postgres -h localhost -p 5432 -d codegraph
-```
-
----
-
-### 2. See tables
-
-```sql
-\dt public.*
-```
-
-Expect: `kg_nodes`, `kg_edges`, `ingest_log`.
-
----
-
-### 3. pgvector extension
-
-```sql
-SELECT extname, extversion FROM pg_extension WHERE extname = 'vector';
-```
-
-- **No row** → extension not created (your current state with fallback schema).
-
-To try enabling (only if pgvector is installed correctly for this Postgres):
-
-```sql
-CREATE EXTENSION IF NOT EXISTS vector;
-```
-
-If that errors, fix the **pgvector install** for this Postgres version first; don’t rely on SQL alone.
-
----
-
-### 4. Embedding column type (vector vs fallback)
-
-```sql
-SELECT data_type, udt_name
-FROM information_schema.columns
-WHERE table_schema = 'public'
-  AND table_name = 'kg_nodes'
-  AND column_name = 'embedding';
-```
-
-- **`udt_name` = `vector`** → pgvector path.  
-- **`ARRAY` + `_float8`** → `double precision[]` fallback (no pgvector in DB).
-
----
-
-### 5. Row counts (sanity)
-
-```sql
-SELECT COUNT(*) AS kg_nodes FROM kg_nodes;
-SELECT COUNT(*) AS kg_edges FROM kg_edges;
-SELECT COUNT(*) AS ingest_log FROM ingest_log;
-```
-
-Optional: nodes with embeddings:
-
-```sql
-SELECT COUNT(*) FROM kg_nodes WHERE embedding IS NOT NULL;
-```
-
----
-
-### 6. Scope check (same repo you query in the app)
-
-```sql
-SELECT repo_id, commit_hash, COUNT(*) AS n
-FROM kg_nodes
-GROUP BY 1, 2
-ORDER BY n DESC
-LIMIT 20;
-```
-
-Align **`repo_id` / `commit_hash`** with what you pass in API/CLI (`local` vs `default`, etc.).
-
----
-
-### 7. Indexes (optional)
-
-```sql
-\di public.*
-```
-
----
-
-### 8. Leave psql
-
-```sql
-\q
-```
-
----
-
-### 9. App side (not psql, but “DB setup” for this repo)
-
-From project root (creates/updates schema; may fall back without pgvector):
-
-```bash
-python -c "from db.schema import init_schema; init_schema()"
-```
-
-Optional verifier (uses app DSN from `.env`):
-
-```bash
-python -m tools.verify_kg
-```
-
----
-
-**Summary:** For daily use you mainly need **connect**, **`\dt`**, **extension check**, **embedding `udt_name`**, and **counts / repo scope**. The rest is for deeper debugging or after you fix pgvector and migrate.
-
----
-
-**User**
-
-now it is there kill old and run
-
----
-
-**Cursor**
-
-Finding and stopping processes on ports 8004 and 8501, then starting the API and Streamlit.
-
-
-
-Stopped the previous listeners (PIDs **32848** / **16192**) and started fresh processes.
-
-### Running now
-- **Backend:** http://127.0.0.1:8004 — Uvicorn reports **Application startup complete**; `init_schema()` logged **KG schema ready** on startup.
-- **Frontend:** http://127.0.0.1:8501 — Streamlit shows the local URL.
-
-This Streamlit process was started with **`CODEGRAPH_UI_API_BASE=http://127.0.0.1:8004`** so it targets the API on **8004**. If you start Streamlit yourself later without that env var, set the sidebar **API base URL** to `http://127.0.0.1:8004` (the app default in code is still **8003** unless you change it).
-
-If anything is still bound to the old PIDs on your machine, run:
-
-`Stop-Process -Id <pid> -Force`
-
-after `netstat -ano | findstr ":8004 :8501"`.
-
----
-
-**User**
-
-i droiped db and statred again but there are no ectors i guess kg vector return zero result for 
-where is router_node defined query now
-
----
-
-**Cursor**
-
-Tracing why that query returns no rows after a DB reset: checking retrieval logic and ingest requirements.
-
-
-
-Diagnosing: **`cpu_first` + “where is router_node defined” does not use vectors** — it uses a `LIKE` on `fqn` / `name` / `file_path` (see ```146:157:e:\AnyhtonLLM\CodeGraphh\nodes\kg_retriever.py```). Zero hits means **no matching rows in `kg_nodes` for that `repo_id` + `commit_hash`**, not “vectors missing.”
-
-### 1. Empty DB after drop (most common)
-Recreate schema, then **ingest** the repo again (drop wipes all nodes):
-
-```powershell
-cd e:\AnyhtonLLM\CodeGraphh
-$env:PYTHONPATH = "e:\AnyhtonLLM\CodeGraphh"
-python -c "from db.schema import init_schema; init_schema()"
-python -m main ingest --project-root e:\AnyhtonLLM\CodeGraphh --repo-id local --commit-hash HEAD
-```
-
-Use the same **`--repo-id`** and **`--commit-hash`** in the UI / API as in ingest.
-
-### 2. **`repo_id` mismatch: `default` vs `local`**
-- **`POST /query`** defaults **`repo_id` to `"default"`** if omitted (`ui/api.py`).
-- **Streamlit** defaults **`CODEGRAPH_REPO_ID`** to **`"local"`** if unset.
-
-If you ingested with **`local`** but the API got **`default`** (or the opposite), you get **0 rows** even with a full KG.
-
-**Fix:** In Streamlit, set **Repo ID** to whatever you used at ingest (`local` or `default`). For curl/API, always send `"repo_id": "local"` (or match ingest).
-
-### 3. Quick DB checks (psql)
-
-```sql
-SELECT COUNT(*) FROM kg_nodes;
-SELECT repo_id, commit_hash, COUNT(*) FROM kg_nodes GROUP BY 1, 2;
-```
-
-Then test the same filter the retriever uses (`token` = `router_node`):
-
-```sql
-SELECT id, name, fqn, file_path
-FROM kg_nodes
-WHERE repo_id = 'local' AND commit_hash = 'HEAD'
-  AND (lower(fqn) LIKE '%router_node%' OR lower(name) LIKE '%router_node%' OR lower(file_path) LIKE '%router_node%')
-LIMIT 10;
-```
-
-(Replace `'local'` / `'HEAD'` with your real scope.)
-
-### 4. When “vectors” matter
-**`vector_rag` / `hybrid` / semantic part of `gpu_first`** use `embedding IS NOT NULL` when pgvector is on. If you never re-ingested, or embeddings are null, vector paths can be empty — but your **`cpu_first` “where defined”** path still only needs **rows + `LIKE`**, not pgvector.
-
----
-
-**Summary:** After a DB drop, **re-run ingest** and align **`repo_id` / `commit_hash`** with the app. Vectors are a red herring for this specific query in **`cpu_first`**.
-
-If you want, we can next align defaults (e.g. API `repo_id` default to `local` like Streamlit) so this footgun happens less often.
-
----
-
-**User**
-
-cpu is hshowing as zero ?
-API process CPU %
-
-0.0
-
-API RSS MB
-
-64.93
-
-System CPU %
-
-58.3
-
-Demo GPU util %
-
-43.0
-
-Demo GPU mem used MB
-
-2178.0
-
----
-
-**Cursor**
-
-Tracing how API process CPU % is computed in the monitoring code.
-
-
-
-Explaining: GPU and system CPU reflect other processes (e.g. Ollama); the FastAPI worker is often idle between requests, so psutil can report ~0% in a short window. Priming `cpu_percent` and slightly lengthening the sample interval to reduce misleading 0.0 readings.
-
-
-
-Here's what was going on and what we changed.
-
-### Why **API process CPU %** was **0.0** (often correct, not a bug)
-
-1. **That metric is only the Uvicorn / FastAPI Python process** (`psutil` on `os.getpid()`). Between requests it’s mostly **waiting on I/O**, so over a short window its CPU can be **~0%** even when the machine is busy.
-
-2. **Your LLM and heavy GPU work run elsewhere** (e.g. **Ollama**, LM Studio, vLLM). Those show up under **system** CPU and **GPU** stats, **not** under “API process”.
-
-3. So this pattern is normal: **API process ~0%**, **system CPU higher**, **GPU util high** — the API is a thin client to the model server.
-
-### Small code tweak (sampling)
-
-`Process.cpu_percent()` is more reliable if you **prime** it once, then measure over a slightly longer interval. Updates:
-
-- `monitoring/process_metrics.py` — prime with `cpu_percent(interval=None)`, then measure with **0.1 s** default (was 0.05).
-- `monitoring/sampler.py` — default `cpu_interval` **0.1** to match.
-
-You may still see **0%** when the API is idle at the exact moment of the snapshot; that’s expected.
-
-### How to read the panel
-
-| Metric | Meaning |
-|--------|--------|
-| **API process CPU %** | CPU for **this** Python API only. |
-| **System CPU %** | **Whole machine** (includes Ollama, DB, browser, etc.). |
-| **Demo GPU %** | **That GPU card** (often the one running the model, not the API). |
-
-If you need **CPU for the inference process**, you’d use OS tools (`Task Manager`, `nvidia-smi` compute apps) or add a separate sampler for that PID — not something the API process metric can show by itself.
-
----
-
-**User**
-
-Do this  for currenet directory
- After a DB drop, re-run ingest and align repo_id / commit_hash with the app. Vectors are a red herring for this specific query in cpu_first.
-
-If you want, we can next align defaults (e.g. API repo_id default to local like Streamlit) so this footgun happens less often kill old and run again 
-
----
-
-**Cursor**
-
-Aligning API `repo_id` default with Streamlit, ingesting the project root, then killing and restarting the API and Streamlit.
-
-
-
-Adding `DEFAULT_REPO_ID`, updating references, running ingest for the project root, then restarting servers.
-
-
-
-Here’s what was done:
-
-### 1. **`DEFAULT_REPO_ID = "local"`** (`state.py`)
-Single default used when `repo_id` is omitted.
-
-### 2. **Wired to API, CLI, nodes, smoke tool**
-- **`ui/api.py`** — `POST /query` and `/query/stream` use `body.get("repo_id", DEFAULT_REPO_ID)`.
-- **`main.py`** — `ingest`, `query`, and `chat` all use `default=DEFAULT_REPO_ID` for `--repo-id`.
-- **`nodes/kg_retriever.py`**, **`ast_builder.py`**, **`kg_writer.py`** — `state.get("repo_id", DEFAULT_REPO_ID)`.
-- **`tools/demo_perf_smoke.py`** — queries use `DEFAULT_REPO_ID` and the ingest hint matches.
-
-### 3. **Streamlit default API**
-- **`ui/streamlit_app.py`** — default API base is **`http://127.0.0.1:8004`** (was 8003).
-
-### 4. **Docs**
-- **`README.md`** and **`ARCHITECTURE_AND_RUNBOOK.md`** — updated to describe **`local`** as the default scope.
-
-### 5. **Ingest for this repo** (already run successfully)
-```text
-python -m main ingest --project-root "e:\AnyhtonLLM\CodeGraphh" --repo-id local --commit-hash HEAD
-```
-Result: **876 nodes**, **1617 edges** (with your current tree).
-
-### 6. **Kill / run API + Streamlit**
-Background start from this environment hit the Windows sandbox again, so **you should start them locally**:
-
-```powershell
-cd e:\AnyhtonLLM\CodeGraphh
-$env:PYTHONPATH = "e:\AnyhtonLLM\CodeGraphh"
-python -m uvicorn ui.api:app --host 127.0.0.1 --port 8004
-```
-
-Second terminal:
-
-```powershell
-cd e:\AnyhtonLLM\CodeGraphh
-$env:PYTHONPATH = "e:\AnyhtonLLM\CodeGraphh"
-streamlit run ui/streamlit_app.py --server.address 127.0.0.1 --server.port 8501
-```
-
-If something is still on **8004** / **8501**, stop it first (`Get-NetTCPConnection … | Stop-Process` or Task Manager).
-
----
-
-**`where is router_node defined`** with default **Repo ID `local`** and **Commit `HEAD`** should now hit the ingested graph. **Tests:** `28 passed`.
+_Exported on 4/13/2026 at 01:06:36 GMT+5:30 from Cursor (3.0.16)_
 
 ---
 
@@ -3287,4 +2587,3366 @@ Here’s what was added to **`README.md`** (the main readme for this repo).
 The older **Quick start**, **Sample queries**, and **Complete reference → Commands cheat sheet** are unchanged; the new section is the **single place for full copy-paste flows** (especially Windows / `py -3`).
 
 If you want a **separate** file (e.g. `CLI.md`) instead of only `README.md`, say so and we can add a thin file that links here.
+
+---
+
+**User**
+
+Getting 
+
+(codegraph-vevn) npciappuserl2@chsrabmprgendgx04:/data1/u01/codegraph/CodeGraphh$ python -m uvicorn ui.api:app --host 127.0.0.1 --port 8004
+INFO:     Started server process [1665015]
+INFO:     Waiting for application startup.
+2026-04-12 18:11:34,440 INFO db.schema KG schema ready (pgvector VECTOR(768)).
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8004 (Press CTRL+C to quit)
+^CINFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [1665015]
+(codegraph-vevn) npciappuserl2@chsrabmprgendgx04:/data1/u01/codegraph/CodeGraphh$ python main.py ingest --project-root "e:/path/to/repo" --repo-id myrepo --commit-hash HEAD
+{'nodes': 0, 'edges': 0, 'changed_files': 0, 'deleted_files': 0}
+(codegraph-vevn) npciappuserl2@chsrabmprgendgx04:/data1/u01/codegraph/CodeGraphh$ python main.py ingest --project-root "/data1/u01/codegraph/CodeGraphh" --repo-id CodeGraphh --commit-hash HEAD
+Traceback (most recent call last):
+  File "/data1/u01/codegraph/CodeGraphh/main.py", line 513, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "/data1/u01/codegraph/CodeGraphh/main.py", line 415, in main
+    state.update(ast_builder_node(state))
+                 ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/data1/u01/codegraph/CodeGraphh/nodes/ast_builder.py", line 57, in ast_builder_node
+    node["embedding"] = embedding_vector(text)
+                        ^^^^^^^^^^^^^^^^^^^^^^
+  File "/data1/u01/codegraph/CodeGraphh/nodes/embeddings.py", line 161, in embedding_vector
+    return _http_openai_shaped_embedding_vector(text, dim)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/data1/u01/codegraph/CodeGraphh/nodes/embeddings.py", line 85, in _http_openai_shaped_embedding_vector
+    r.raise_for_status()
+  File "/data1/u01/codegraph/codegraph-vevn/lib/python3.11/site-packages/httpx/_models.py", line 829, in raise_for_status
+    raise HTTPStatusError(message, request=request, response=self)
+httpx.HTTPStatusError: Client error '400 Bad Request' for url 'http://**.**.**.**:4004/v1/embeddings'
+For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/400
+(codegraph-vevn) npciappuserl2@chsrabmprgendgx04:/data1/u01/codegraph/CodeGraphh$ python main.py ingest --project-root "e:/path/to/repo" --repo-id myrepo --commit-hash HEAD
+
+
+
+Model worker logs
+ns/s, Running: 0 reqs, Waiting: 0 reqs, GPU KV cache usage: 0.0%, Prefix cache hit rate: 0.0%
+(APIServer pid=1664139) DEBUG 04-12 18:12:13 [v1/metrics/loggers.py:248] Engine 000: Avg prompt throughput: 0.0 tokens/s, Avg generation throughput: 0.0 tokens/s, Running: 0 reqs, Waiting: 0 reqs, GPU KV cache usage: 0.0%, Prefix cache hit rate: 0.0%
+(APIServer pid=1664139) DEBUG 04-12 18:12:23 [v1/metrics/loggers.py:248] Engine 000: Avg prompt throughput: 0.0 tokens/s, Avg generation throughput: 0.0 tokens/s, Running: 0 reqs, Waiting: 0 reqs, GPU KV cache usage: 0.0%, Prefix cache hit rate: 0.0%
+(APIServer pid=1664139) Token indices sequence length is longer than the specified maximum sequence length for this model (2207 > 512). Running this sequence through the model will result in indexing errors
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102] Error in preprocessing prompt inputs
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102] Traceback (most recent call last):
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102]   File "/data1/u01/neuron/model/bge-large/embed-venv/lib/python3.11/site-packages/vllm/entrypoints/pooling/embed/serving.py", line 96, in _preprocess
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102]     ctx.engine_prompts = await renderer.render_prompt(
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102]                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102]   File "/data1/u01/neuron/model/bge-large/embed-venv/lib/python3.11/site-packages/vllm/entrypoints/renderer.py", line 236, in render_prompt
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102]     return await asyncio.gather(*tasks)
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102]            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102]   File "/data1/u01/neuron/model/bge-large/embed-venv/lib/python3.11/site-packages/vllm/entrypoints/renderer.py", line 303, in _create_prompt
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102]     return await self._create_prompt_from_text(
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102]            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102]   File "/data1/u01/neuron/model/bge-large/embed-venv/lib/python3.11/site-packages/vllm/entrypoints/renderer.py", line 343, in _create_prompt_from_text
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102]     return self._create_tokens_prompt(
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102]            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102]   File "/data1/u01/neuron/model/bge-large/embed-venv/lib/python3.11/site-packages/vllm/entrypoints/renderer.py", line 399, in _create_tokens_prompt
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102]     raise ValueError(
+(APIServer pid=1664139) ERROR 04-12 18:12:27 [entrypoints/.../embed/serving.py:102] ValueError: This model's maximum context length is 512 tokens. However, your request has 2207 input tokens. Please reduce the length of the input messages.
+(APIServer pid=1664139) INFO:     **.**.**.**:2410 - "POST /v1/embeddings HTTP/1.1" 400 Bad Request
+(APIServer pid=1664139) DEBUG 04-12 18:12:33 [v1/metrics/loggers.py:248] Engine 000: Avg prompt throughput: 0.0 tokens/s, Avg generation throughput: 0.0 tokens/s, Running: 0 reqs, Waiting: 0 reqs, GPU KV cache usage: 0.0%, Prefix cache hit rate: 0.0%
+(APIServer pid=1664139) DEBUG 04-12 18:12:43 [v1/metrics/loggers.py:248] Engine 000: Avg prompt throughput: 0.0 tokens/s, Avg generation throughput: 0.0 tokens/s, Running: 0 reqs, Waiting: 0 reqs, GPU KV cache usage: 0.0%, Prefix cache hit rate: 0.0%
+(APIServer pid=1664139) DEBUG 04-12 18:12:53 [v1/metrics/loggers.py:248] Engine 000: Avg prompt throughput: 0.0 tokens/s, Avg generation throughput: 0.0 tokens/s, Running: 0 reqs, Waiting: 0 reqs, GPU KV cache usage: 0.0%, Prefix cache hit rate: 0.0%
+(APIServer pid=1664139) DEBUG 04-12 18:13:03 [v1/metrics/loggers.py:248] Engine 000: Avg prompt throughput: 0.0 tokens/s, Avg generation throughput: 0.0 tokens/s, Running: 0 reqs, Waiting: 0 reqs, GPU KV cache usage: 0.0%, Prefix cache hit rate: 0.0%
+
+---
+
+**Cursor**
+
+Identifying the issue: vLLM's embedding model enforces a 512-token limit, but we're sending up to ~32k characters (file `raw_text` up to 8000 + signature, etc.), producing ~2207 tokens. Adding a configurable input cap and truncating before the HTTP request.
+
+
+
+Adding configurable `EMBED_HTTP_MAX_INPUT_CHARS` (truncate before POST) and clearer 400 errors. vLLM's 512-token limit rejects our long concatenated symbol text (~2207 tokens).
+
+
+
+Fixing embedding code: `data` is referenced before assignment on some paths, and the truncation test sets `EMBED_HTTP_MAX_INPUT_CHARS=80`, which violates the ≥256 validation. Reading the files to apply fixes.
+
+
+
+Moving `data = r.json()` out of the `except` block — it was placed after `raise`, so `data` was never set on the success path.
+
+
+
+Here is what was wrong and what we changed.
+
+### Bug in `embeddings.py`
+`data = r.json()` was indented **inside** the `except httpx.HTTPStatusError` block, **after** `raise`. On a normal 200 response that line never ran, so `data` was undefined and you got `UnboundLocalError` when parsing the body.
+
+`data = r.json()` is now at the same level as the `try`/`except`, so it runs after a successful response.
+
+### Test fix
+`EMBED_HTTP_MAX_INPUT_CHARS` must be **≥ 256** (`Field(..., ge=256)`). The test used `80`, which failed validation. It now uses **`300`** and expects the posted `input` length to be **300**.
+
+`tests/unit/test_embeddings.py`: **14 passed**.
+
+---
+
+**For your Linux ingest / vLLM 512-token server:** keep using a smaller **`EMBED_HTTP_MAX_INPUT_CHARS`** in `.env` (for example **1500–2000**, or lower if you still see 400s). Use a real **`--project-root`** on that host (not `e:/...`). The 400 you saw was the server rejecting **~2207 tokens** against a **512** limit; trimming the string sent to `/v1/embeddings` is what avoids that.
+
+---
+
+**User**
+
+if i keep it 1000 it works what is this paramter what it effects?
+
+
+---
+
+**Cursor**
+
+Checking how the setting is defined and used in the codebase.
+
+
+
+## What `EMBED_HTTP_MAX_INPUT_CHARS` is
+
+It is **`embed_http_max_input_chars`** in config, set via env **`EMBED_HTTP_MAX_INPUT_CHARS`** (default **32_000**, min **256**, max **100_000** in `config.py`).
+
+## What it does in code
+
+Only for **HTTP** embedding backends (`openai`, `openai_compatible`, `ollama`), right before calling `POST …/v1/embeddings`, the code **cuts the string** to at most that many **characters** (Python `len(text)`), then sends that as the JSON **`input`** field:
+
+```72:74:e:\AnyhtonLLM\CodeGraphh\nodes\embeddings.py
+    max_c = int(settings.embed_http_max_input_chars)
+    inp = text if len(text) <= max_c else text[:max_c]
+    body: dict[str, Any] = {"model": model, "input": inp}
+```
+
+So it does **not** change the model or `EMBED_DIM`; it only limits **how much text** is sent to the remote embedder.
+
+## What it affects in your app
+
+- **Ingest:** whatever text is built for each graph node (e.g. in `ast_builder` → `embedding_vector(text)`) is embedded **from the start of the string only**; anything after character **1000** is **ignored for the vector** (not stored as separate chunks in this path).
+- **Semantic search / RAG:** any code path that embeds a query with the same HTTP backend gets the same cap, so very long queries are also truncated the same way.
+
+It does **not** apply to **`EMBED_BACKEND=hash`** (no HTTP). The **`sentence_transformers`** path does not use this cap in the same function (full string is passed to the local model).
+
+## Why **1000** “works” for you
+
+Your vLLM server enforces a **512-token** context. **Characters ≠ tokens** (code and non‑Latin text can use more tokens per character), so a **32k**-character payload can blow the token limit and return **400**. **1000** characters keeps the request under that limit in practice.
+
+**Tradeoff:** lower values avoid **400**s but **drop tail context** for long nodes, which can slightly hurt retrieval quality for huge symbols/files. If **1000** is stable, that is a reasonable operating point for a **512-token** embed server; you can try nudging up (e.g. **1500–2000**) only if you still get no errors and want a bit more text in the embedding.
+
+---
+
+**User**
+
+For the smae question whcih in test was giving the kg as well now it is givning 0 match found why?
+Where is `router_node` defined?
+
+
+---
+
+**Cursor**
+
+Searching the codebase for `router_node` and where "0 match" / KG matching is determined.
+
+
+
+## Where `router_node` is defined
+
+It is implemented in **`nodes/router.py`** as **`def router_node(state: dict) -> dict:`** (around line 51). The LangGraph graph registers it in **`graph.py`** (import from `nodes.router`, node name `"router_node"`).
+
+It only does **pre-KG routing**: query classification (`query_type`, `router_intent`, `router_confidence`, timing). It does **not** load the KG or set the final `route_taken`; that happens in **`kg_retriever_node`** and **`post_kg_router_node`** (`nodes/post_kg_router.py`).
+
+---
+
+## Why the same question can show “0 match” now
+
+Retrieval always scopes rows by **`repo_id`** and **`commit_hash`** (see `kg_retriever_node` in **`nodes/kg_retriever.py`**). For a question like “where is `router_node` defined”, **`cpu_first`** uses SQL `LIKE` on **`kg_nodes`** (`fqn`, `name`, `file_path`) — no vectors involved for that path.
+
+So **0 hits** almost always means: **there are no `kg_nodes` rows** that match **that** `repo_id` + `commit_hash` + the extracted **token** (`router_node` from `_extract_token`).
+
+Typical causes:
+
+1. **`repo_id` / `commit_hash` don’t match ingest**  
+   Example: ingest with `--repo-id CodeGraphh --commit-hash HEAD` but query/UI with defaults **`local`** / **`HEAD`** — if those strings differ from what was written at ingest, you get 0 rows. Same if one side uses a **full git SHA** and the other uses **`HEAD`** (stored as different keys if the writer stored the literal string you passed).
+
+2. **Different Postgres / empty DB**  
+   Another `DATABASE_URL`, new DB, or truncated data.
+
+3. **Ingest didn’t load this repo (or failed)**  
+   Wrong `--project-root`, ingest error before write, or earlier run with **`nodes: 0`** so nothing was inserted.
+
+4. **Query mode is vector-heavy**  
+   If you use **`vector_rag`** / **`hybrid`** / **`gpu_first`**, behavior uses embeddings; mismatched **`EMBED_DIM`**, null embeddings, or very different query embedding can yield weak or empty-looking results depending on code paths — but for **`cpu_first`** + “where is X defined”, it’s still the **`LIKE`** path above, so the first three bullets matter most.
+
+**Quick check:** run the same **`repo_id`** and **`commit_hash`** you used for **`main.py ingest`**, and confirm rows exist, e.g. `SELECT COUNT(*) FROM kg_nodes WHERE repo_id = … AND commit_hash = …`. If the count is 0, align ingest args with query args; if the count is non-zero, check that `router_node` appears in `name` / `fqn` / `file_path` for those rows.
+
+---
+
+**User**
+
+where are test questions
+
+---
+
+**Cursor**
+
+Here’s where “test questions” live in this repo:
+
+### Primary list (benchmark / evaluation)
+
+**`evaluation/benchmark_queries.yaml`** — structured prompts (`query:` per item), used by **`evaluation/benchmark_runner.py`** (it loads that YAML via `Path(__file__).with_name("benchmark_queries.yaml")`).
+
+Docs that point at it: **`README.md`**, **`ARCHITECTURE_AND_RUNBOOK.md`**, **`.cursor/plans/...`**.
+
+### UI default
+
+**`ui/streamlit_app.py`** — the text area default is something like `"where is router_node defined"` (example question for manual testing).
+
+### Unit tests (scattered strings)
+
+Examples: **`tests/unit/test_langgraph_router.py`** (`router_node({...})` with queries like `"who calls run_query"`), **`tests/unit/test_post_kg_router.py`**, **`tools/demo_perf_smoke.py`**, **`main.py`** (chat banner examples). These are not one central file like the YAML.
+
+### Reports (historical runs, not definitions)
+
+**`benchmark_report.json`**, **`benchmark_report_v2.json`**, **`kg_check_after_fix.json`** — recorded query text from past benchmark runs, not the source of truth for new tests.
+
+**Short answer:** the canonical set is **`evaluation/benchmark_queries.yaml`**; the Streamlit default is in **`ui/streamlit_app.py`**.
+
+---
+
+**User**
+
+when i do mode cpu fiest it does not shwo kg vector but in all other modes it is coming?
+
+---
+
+**Cursor**
+
+Tracing how `cpu_first` vs other modes populate KG and vector-related fields in the UI and API.
+
+
+
+Here’s what’s going on.
+
+## By design: `cpu_first` never fills “vector” results
+
+In **`nodes/kg_retriever.py`**, the **`cpu_first`** branch only runs **structured SQL** (edges + `kg_nodes` with `LIKE` on `fqn` / `name` / `file_path`). Every return path uses `finish(...)` **without** `semantic_results`, so `semantic_results` stays **empty** (`[]`).
+
+The other modes **do** run **pgvector** similarity (and build `semantic_results` with `distance`, `source: "vector"` or hybrid seeds):
+
+- **`vector_rag`** — embedding search on `kg_nodes.embedding`, then optional `semantic_results` (see ~175–206).
+- **`hybrid`** — vector seeds + graph expansion; `semantic_results` lists seeds (~235–330).
+- **`gpu_first`** — for intents that aren’t pure edge queries, it falls through to the bottom block that calls **`embedding_literal(query)`** and the same style of vector query, then **`finish(rows, semantic_results=sem)`** (~406–437).
+
+So **`cpu_first` = graph / keyword SQL only, no similarity search**, hence no vector table.
+
+## What the UI shows
+
+In **`ui/streamlit_app.py`**, the **“Vector / semantic (top)”** block is rendered **only if** `semantic_results` is non-empty:
+
+```278:279:e:\AnyhtonLLM\CodeGraphh\ui\streamlit_app.py
+    sem = _semantic_results_list(data)
+    if sem:
+```
+
+You still get **“Graph retrieval (top hits)”** from **`kg_results`** when the SQL path finds rows; that’s separate from the vector section.
+
+**Summary:** `cpu_first` not showing “KG vector” / vector rows is expected: that mode doesn’t call the embedding retrieval path. Use **`vector_rag`**, **`hybrid`**, or **`gpu_first`** when you want the UI to show vector similarity rows (and ensure pgvector + non-null `embedding` on nodes for those paths to be meaningful).
+
+---
+
+**User**
+
+why the same graph retrival for smae project gives resukt when we run but when i run in prod it is empty
+
+---
+
+**Cursor**
+
+Checking how the API and defaults resolve `repo_id` / `commit_hash` and DB connection — common causes of prod vs dev mismatch.
+
+
+
+Here’s why **the same project** can show **graph hits when you run it** but **empty KG in prod**, even though the *code* is the same.
+
+## 1. **Different Postgres (most common)**
+
+Queries use **`get_conn()` → `settings.postgres_dsn`** (`db/connection.py`). If prod’s **`.env` / secrets** point at another host or empty database, **`kg_nodes` / `kg_edges`** simply have no rows (or not for your keys). Locally you might use Docker Postgres with data; in prod, a fresh RDS URL with **no ingest**.
+
+**Check:** On prod, run SQL `SELECT COUNT(*), repo_id, commit_hash FROM kg_nodes GROUP BY 1,2,3` (or at least `COUNT(*)` for the `repo_id` + `commit_hash` you send in the API).
+
+---
+
+## 2. **`repo_id` / `commit_hash` mismatch**
+
+Retrieval always filters on **`repo_id` and `commit_hash`** (`kg_retriever_node`). Ingest and query must use the **same strings**.
+
+The API defaults are:
+
+```82:83:e:\AnyhtonLLM\CodeGraphh\ui\api.py
+    repo_id = body.get("repo_id", DEFAULT_REPO_ID)
+    commit_hash = body.get("commit_hash", "HEAD")
+```
+
+and **`DEFAULT_REPO_ID = "local"`** (`state.py`).
+
+If you ingested with e.g. **`--repo-id CodeGraphh`** but prod UI/curl omits **`repo_id`**, you get **`local`** → **0 rows**. Same if ingest stored **`abc1234`** as `commit_hash` but prod always sends **`HEAD`** (literal string must match what was written).
+
+---
+
+## 3. **Ingest never ran (or failed) in prod**
+
+Prod might only run the **API** container, not **`main.py ingest`**. Or ingest runs against **another path** / **old image** / **OOM** so **`kg_hits` stayed 0**. Your “when we run” machine might be the one where ingest actually succeeded.
+
+---
+
+## 4. **Same “project” ≠ same graph scope**
+
+Ingest uses **`--project-root`**. If prod ingested a **subset** (CI checkout, shallow clone, wrong directory), symbols you query for might not exist in **`kg_nodes`** there.
+
+---
+
+## 5. **Mode / question differences (secondary)**
+
+**`cpu_first`** only does SQL/`LIKE` on names, `fqn`, paths. If prod sends a **different question** or **token extraction** fails, you could get empty hits even when the DB has data for other phrasings. Less often “empty for whole project” unless the question is wrong or `repo_id`/`commit` are wrong.
+
+---
+
+## Practical debug steps (prod)
+
+1. Log or inspect the **`POST /query`** body: exact **`repo_id`**, **`commit_hash`**, **`mode`**, **`question`**.
+2. Compare to the **`main.py ingest`** args used to load that graph.
+3. Confirm **`DATABASE_URL` / Postgres DSN** in prod is the DB you think has the KG.
+4. SQL: **`SELECT COUNT(*) FROM kg_nodes WHERE repo_id = $1 AND commit_hash = $2`** with those values.
+
+Almost always it’s **(1) different database** or **(2) default `local` / `HEAD` in prod not matching ingest**.
+
+---
+
+**User**
+
+guve the test qurerus to ask 
+
+---
+
+**Cursor**
+
+Here are the **benchmark-style test questions** from `evaluation/benchmark_queries.yaml`. They assume you ingested **this CodeGraphh repo** with **`--repo-id local`** and **`--commit-hash HEAD`** (as the file says); if you used other values, pass the same **`repo_id`** / **`commit_hash`** in the UI or API.
+
+### Structural (good for `cpu_first`, graph / SQL)
+
+- `where is router_node defined`
+- `who calls run_query`
+- `callees of router_node`
+- `what imports kg_writer`
+- `who calls nonexistent_symbol_xyz123` (expect empty / edge case; benchmark uses `use_llm: true`)
+- `where is post_kg_router_node defined`
+
+### Semantic / longer (good for `vector_rag` / `hybrid` / `gpu_first`)
+
+- `how does the LangGraph pipeline wire router and retriever`
+- `postgres database connection settings`
+- `llm provider configuration`
+- `embedding vector similarity retrieval`
+- `how does hybrid mode expand from vector seeds`
+- `explain retry orchestration`
+
+### Suggested modes (from the same file)
+
+| Query | Typical mode in benchmark |
+|--------|---------------------------|
+| First five structural | `cpu_first` |
+| `where is post_kg_router_node defined` + LangGraph pipeline | `gpu_first` |
+| Postgres / LLM / embedding / hybrid expand | `vector_rag` or `hybrid` as listed |
+| `explain retry orchestration` | `cpu_first` |
+
+You can paste any of these into Streamlit’s question box or into `POST /query` as `"question"`. Full matrix with `use_llm` flags is in **`evaluation/benchmark_queries.yaml`**.
+
+---
+
+**User**
+
+test cpu_first queries it is nto giving any result 
+
+---
+
+**Cursor**
+
+Tracing the `cpu_first` query path and Streamlit/API defaults to find why we get no results.
+
+
+
+Normalizing null/empty `repo_id` and `commit_hash` from API clients (a common cause of zero KG hits) and surfacing `kg_hits` plus a short hint in the Streamlit UI.
+
+
+
+Adding effective scope to API debug responses and updating Streamlit to use coalescing and show KG hints.
+
+
+
+Here’s what was going wrong and what we changed.
+
+### Why **cpu_first** looked like it returned nothing
+`cpu_first` only does **SQL** on `kg_nodes` / `kg_edges` for the given **`repo_id`** and **`commit_hash`**. If those don’t match what you used at **ingest**, you get **0 rows** and the answer becomes *“No strong evidence found in KG.”*
+
+A subtle bug: clients that send **`"repo_id": null`** or **`""`** did **not** fall back to `"local"` (`.get("repo_id", default)` only applies when the key is **missing**). The same for an empty **`commit_hash`**. That could produce queries against **`repo_id = ''`**, which never matches ingested data.
+
+### What we implemented
+1. **`state.coalesce_query_repo_scope()`** — Treats `None`, missing, or whitespace-only `repo_id` / `commit_hash` as **`local`** and **`HEAD`** (so you never query with an empty string).
+2. **`ui/api.py`** — `/query` and `/query/stream` use coalescing; **`debug`** now includes **`effective_repo_id`** and **`effective_commit_hash`** so you can see what was actually used.
+3. **`main.run_query()`** — Coalesces scope for CLI/chat.
+4. **`main.py` ingest** — Coalesces `--repo-id` / `--commit-hash` the same way.
+5. **`ui/streamlit_app.py`** — Sends coalesced `repo_id` / `commit_hash`; shows **KG hits (last run)**; when hits are **0**, shows a short **ingest / scope** hint.
+6. **`tests/unit/test_query_scope.py`** — Covers the coalescing behavior.
+
+### What you should do locally
+1. **Ingest** this repo (or the one you care about), with the same scope you use in the UI, e.g.  
+   `python main.py ingest --project-root e:\AnyhtonLLM\CodeGraphh --repo-id local --commit-hash HEAD`
+2. In Streamlit, keep **Repo ID** = **`local`** and **Commit hash** = **`HEAD`** (or whatever you passed to ingest).
+3. Run **cpu_first** again on e.g. `where is router_node defined`.
+
+If you ingested with **`--repo-id CodeGraphh`**, set the sidebar to **`CodeGraphh`**, not **`local`**.
+
+**Tests:** `tests/unit/test_query_scope.py` + router tests — **22 passed**.
+
+---
+
+**User**
+
+how is kg for cpu created give one example
+
+---
+
+**Cursor**
+
+**`cpu_first` does not build the KG.** The graph is **written during ingest** (`main.py ingest` → `ingest_node` → `ast_builder_node` → `kg_writer_node` into Postgres). **`cpu_first`** only means: at **query** time, the retriever uses **SQL / graph structure** (no vector similarity as the primary path).
+
+### How the KG gets created (once, at ingest)
+
+1. **`ingest_node`** walks `--project-root`, collects source files and checksums.  
+2. **`ast_builder_node`** parses files and produces nodes (with `fqn`, `name`, `file_path`, lines, etc.) and edges.  
+3. **`kg_writer_node`** upserts **`kg_nodes`** / **`kg_edges`** in Postgres keyed by **`repo_id`** + **`commit_hash`**.
+
+So the “KG for cpu” is the **same** `kg_nodes` / `kg_edges` tables every mode reads; only the **retrieval** path differs.
+
+### What **`cpu_first`** does on a query (one example)
+
+Question: **`where is router_node defined`**
+
+1. **`router_node`** classifies intent (e.g. `where_defined`, structural).  
+2. **`kg_retriever_node`** with **`mode == "cpu_first"`** extracts a token (here **`router_node`**) and runs **structural SQL**, not embeddings.
+
+For the default “where defined” style query (not callers/callees/imports), it runs something equivalent to: rows in **`kg_nodes`** where **`repo_id`** and **`commit_hash`** match the request and:
+
+`fqn` / `name` / `file_path` **LIKE** `%router_node%`
+
+See the `cpu_first` branch and the final `SELECT` on `kg_nodes`:
+
+```147:158:e:\AnyhtonLLM\CodeGraphh\nodes\kg_retriever.py
+                    cur.execute(
+                        """
+                        SELECT id, type, name, fqn, file_path, start_line, end_line
+                        FROM kg_nodes
+                        WHERE repo_id=%s AND commit_hash=%s
+                          AND (lower(fqn) LIKE lower(%s) OR lower(name) LIKE lower(%s) OR lower(file_path) LIKE lower(%s))
+                        ORDER BY type, name
+                        LIMIT 50
+                        """,
+                        (repo_id, commit_hash, f"%{token}%", f"%{token}%", f"%{token}%"),
+                    )
+                    return finish(cur.fetchall())
+```
+
+**Concrete example:** After you ingested this repo with `repo_id=local` and `commit_hash=HEAD`, a row might look like: **`name`** / **`fqn`** containing `router_node`, **`file_path`** `nodes/router.py`, **`start_line`** where the function is defined. That row is **stored at ingest**; **`cpu_first`** only **SELECT**s it because the `LIKE` matches `router_node`.
+
+**Summary:** KG rows are **created at ingest** in **`kg_writer`**; **`cpu_first`** **reads** them with **SQL + `LIKE` / edges** in **`kg_retriever_node`**, using the example pattern above for “where is X defined”.
+
+---
+
+**User**
+
+Giv ecommadn to injest in vector
+
+---
+
+**Cursor**
+
+There isn’t a separate “vector ingest” command. **Vectors are written during the normal ingest pipeline** when **`EMBED_BACKEND`** (and related env) point at a real embedding backend, not `hash`.
+
+### 1. Configure `.env` for embeddings (example: OpenAI-compatible / vLLM)
+
+Set at least (names are from your project’s settings):
+
+- **`EMBED_BACKEND=openai_compatible`** (or `openai` / `ollama` as you use)
+- **`EMBED_MODEL=...`** (server’s model id)
+- **`OPENAI_BASE_URL=...`** / **`EMBED_API_BASE_URL=...`** (base URL for `POST .../v1/embeddings`)
+- **`EMBED_DIM=...`** matching the model output and DB **`VECTOR(...)`** (README: re-ingest after changing backend/dim)
+
+If the server has a small context window, also set something like **`EMBED_HTTP_MAX_INPUT_CHARS=1000`** (as you found works).
+
+### 2. Run ingest (same command as always)
+
+**Windows (PowerShell):**
+
+```powershell
+Set-Location "e:\AnyhtonLLM\CodeGraphh"
+$env:PYTHONPATH="e:\AnyhtonLLM\CodeGraphh"
+py -3 main.py ingest --project-root "e:\AnyhtonLLM\CodeGraphh" --repo-id local --commit-hash HEAD
+```
+
+**Linux:**
+
+```bash
+cd /data1/u01/codegraph/CodeGraphh
+export PYTHONPATH=/data1/u01/codegraph/CodeGraphh
+python main.py ingest --project-root "/data1/u01/codegraph/CodeGraphh" --repo-id local --commit-hash HEAD
+```
+
+Use your real **`--project-root`**, and the same **`--repo-id`** / **`--commit-hash`** you’ll use in queries.
+
+### 3. Confirm
+
+```bash
+python -m tools.verify_kg --repo-id local --commit-hash HEAD
+```
+
+That flow fills **`kg_nodes.embedding`** during ingest (via **`ast_builder`** + **`nodes/embeddings.py`**); **`vector_rag` / `hybrid` / `gpu_first`** then use those vectors at query time.
+
+---
+
+**User**
+
+when i am running this against big java repo with subfolder and multiple fies inside it is imamdiatly gibing nodes 0,edges 0 ,changedfiles 0 why ?
+py -3 main.py ingest --project-root "e:\AnyhtonLLM\CodeGraphh" --repo-id upi2.---commit-hash HEAD
+
+---
+
+**Cursor**
+
+Checking which file extensions ingest accepts and what produces a zero-node ingest.
+
+
+
+Here’s what that `{nodes: 0, edges: 0, changed_files: 0}` line actually means, and the usual reasons it happens **right away**.
+
+### What those numbers are
+
+From `main.py` ingest, the printed dict is built from **`kg_writer_node`**: **`kg_write_count`** (length of **`extracted_nodes`** this run), edge count, and **incremental** changed/deleted file counts. So **all zeros** means: **this ingest run produced no extracted nodes** (and therefore no edges), and **nothing was considered “changed”** vs what’s already in `ingest_log` for that `repo_id` + `commit_hash` — which is consistent with **no files making it into `file_map`**, or every file path being skipped before anything is appended to `extracted_nodes`.
+
+### 1. Fix your CLI (likely typo)
+
+You wrote:
+
+`--repo-id upi2.---commit-hash HEAD`
+
+That is not valid unless you really meant one argument. It should be **two** flags, for example:
+
+```text
+py -3 main.py ingest --project-root "e:\path\to\your\java\repo" --repo-id upi2 --commit-hash HEAD
+```
+
+If the shell parses `upi2.---commit-hash` as the repo id and **`HEAD` becomes a stray token**, behavior can be confusing; use explicit spaces as above.
+
+Also your example still uses **`--project-root "e:\AnyhtonLLM\CodeGraphh"`** (this Python repo). For a **big Java repo**, `--project-root` must be the **root folder of that Java project** (where sources actually live).
+
+### 2. No files matched configured extensions (`file_map` empty)
+
+`ingest_node` only keeps files whose suffix is in **`SUPPORTED_EXTENSIONS`** / `Settings.supported_extensions` (default includes **`.java`** in `config.py`). If `.env` sets **`SUPPORTED_EXTENSIONS`** to something wrong or **empty**, the extension set can end up **empty** → **every file is skipped** → **immediate 0 / 0 / 0**.
+
+Check that env var; if unsure, remove it so the default list applies.
+
+### 3. “Java repo” but almost no `.java` files
+
+Defaults include **`.java`** but not **`.kt`**. A Kotlin-heavy tree can look like a “Java repo” but produce **no** ingested sources if there are **no** matching extensions. (Same for other languages if extensions don’t match.)
+
+### 4. Everything under skipped directories
+
+`os.walk` **prunes** `.git`, `.venv`, `node_modules`, `__pycache__`, `dist`, `build`. If sources only appear under names you skip (e.g. a huge tree only under something you treat like `build`), you can get **no files**.
+
+### 5. `project_root` doesn’t point where you think
+
+Wrong drive, wrong folder, or a path that doesn’t contain your sources → walk finds nothing matching extensions → same result.
+
+---
+
+**Quick checks**
+
+1. Run ingest with the **real** Java repo path and **fixed** `--repo-id` / `--commit-hash` flags.  
+2. In that repo root, confirm you have **`.java`** files (or adjust extensions for `.kt`, etc.).  
+3. Inspect **`.env`** for **`SUPPORTED_EXTENSIONS`**; clear it if it’s empty or too narrow.  
+4. Optional: `python -m tools.verify_kg --repo-id upi2 --commit-hash HEAD` after a successful ingest.
+
+If you paste the **exact** command line you run (one line, no secrets) and whether **`SUPPORTED_EXTENSIONS`** is set in `.env`, we can narrow it further.
+
+---
+
+**User**
+
+tthe repo have java files ,yhe commad also i corrected still it showing 0 why?
+
+---
+
+**Cursor**
+
+Here the pipeline is: **`ingest_node` fills `file_map`** → **`ast_builder_node`** turns each file into **`extracted_nodes`** → **`kg_writer_node`** counts them. **All zeros** almost always means **`file_map` was empty** (no paths passed the walk + extension filter), not “Java parsing failed,” because even a failed Tree-sitter parse still produces at least a **file-level** node for each file that gets processed (`generic_tree_sitter_extract` + fallback in `nodes/extractors/base.py`).
+
+So if you truly have `.java` files and still get **0 / 0 / 0**, focus on **why the walker never adds any files**.
+
+### 1. **`--project-root` is not the folder you think**
+
+It must be the **directory `os.walk` starts from** (usually the **repo root** that contains `src/`, `pom.xml`, `build.gradle`, etc.). If you point one level too high/low, you might hit a tree with **no** `.java` under that root (or only ignored dirs — see below).
+
+Use an **absolute** path, e.g.  
+`--project-root "e:\work\my-upi-service"`  
+not a shortcut or a path that only contains config with no sources.
+
+### 2. **Sources only under a skipped directory**
+
+`ingest_node` **drops** these directory names entirely (`nodes/ingest.py`):
+
+`.git`, `.venv`, `node_modules`, `__pycache__`, `dist`, **`build`**
+
+So anything like **`.../build/.../Something.java`** is **never seen**. Normal Maven/Gradle **source** is under `src/main/java` (not skipped); but if someone sets `--project-root` to **`.../module/build`** or the only `.java` copies live under **`build/`**, you get **0 files**.
+
+### 3. **`SUPPORTED_EXTENSIONS` in `.env` overrides the default**
+
+Default in `config.py` includes **`.java`**. If `.env` has something like **`SUPPORTED_EXTENSIONS=.py`** or an **empty / broken** value, **no** `.java` files are collected → **empty `file_map`** → **0 nodes**.
+
+Check for **`SUPPORTED_EXTENSIONS`** (or any env that narrows extensions). Temporarily unset it and re-run.
+
+### 4. **Not actually `.java` on disk**
+
+Extensions must match what `Path(name).suffix.lower()` sees: **`.java`**. Files named **`.JAVA`** are fine (lowered). **Kotlin (`.kt`)** is **not** in the default list, so a “Java” product that is mostly Kotlin can look like “we have Java
+
+Here are the most plausible reasons you still see **`{nodes: 0, edges: 0, changed_files: 0}`** even though the tree really contains **`.java`** files and the CLI is fixed.
+
+### 1. **`SUPPORTED_EXTENSIONS` in `.env` (very common)**
+
+Ingest only indexes files whose suffix appears in **`Settings.supported_extensions`** (from **`config.py`**, overridable from env). The walk does:
+
+```14:24:e:\AnyhtonLLM\CodeGraphh\nodes\ingest.py
+    exts = {e.strip().lower() for e in settings.supported_extensions.split(",") if e.strip()}
+    ...
+            ext = Path(fn).suffix.lower()
+            if ext not in exts:
+                continue
+```
+
+If `.env` has something like **`SUPPORTED_EXTENSIONS=.py`** (or only a few types) and **`.java` is not in the list**, then **every `.java` file is skipped**, **`file_map` is empty**, and you get **all zeros immediately**.
+
+**Check:** Open the **`.env`** used when you run `py -3 main.py ingest` (same working directory as the process, or the project’s `.env` if that’s where you run from). Remove or broaden `SUPPORTED_EXTENSIONS` so it includes **`.java`**, or delete the line to use the default list in `config.py` (which already includes `.java`).
+
+**Edge case:** `SUPPORTED_EXTENSIONS=` empty → the set `exts` can end up **empty** → **no file** matches → same result.
+
+---
+
+### 2. **`--project-root` is not the tree that contains those `.java` files**
+
+Examples:
+
+- Root is a **parent folder** that only has binaries/docs, while code lives elsewhere.
+- You pass a **drive/path that doesn’t exist** from the shell you use (different machine, typo, WSL vs Windows path).
+- Root is a **single file** or non-directory (unusual; often errors, but worth checking).
+
+**Check:** From the same machine, in Explorer or `dir /s *.java` / `Get-ChildItem -Recurse -Filter *.java`, confirm **`.java` paths are under** the exact folder you pass to `--project-root`.
+
+---
+
+### 3. **Everything lives under a skipped directory**
+
+`ingest_node` skips directory names: **`.git`, `.venv`, `node_modules`, `__pycache__`, `dist`, `build`**. If your Java sources are only under something that is **not** walked the way you expect (e.g. unusual layout), you could still get an empty `file_map`.
+
+---
+
+### 4. **“Java repo” but not many literal `.java` files**
+
+Kotlin **`.kt`**, Scala **`.scala`**, etc. are **not** in the default extension list. The repo can be “Java ecosystem” but if there are **no** paths ending in **`.java`**, ingest will still show **0** with default settings.
+
+---
+
+### 5. **Incremental counters vs “nothing new”**
+
+`changed_files` in that JSON is **incremental** (checksum vs last ingest for that **`repo_id` + `commit_hash`**). **`nodes: 0`** still means **this run produced no extracted nodes**, not merely “unchanged.” So the real issue is **empty `file_map` or every file skipped before extraction**, not only incremental bookkeeping.
+
+---
+
+**Fastest confirmation**
+
+1. Inspect **`.env`** for **`SUPPORTED_EXTENSIONS`** (remove or add **`.java`**).  
+2. Confirm **`--project-root`** is the folder that actually contains those **`.java`** paths.  
+3. If you want, paste **only** the `SUPPORTED_EXTENSIONS` line from `.env` (redact secrets) and the **exact** `--project-root` path you use—then we can say which of the above it is.
+
+---
+
+**User**
+
+i haave .java only if the fiels are in subdirectory like repo/src/conttroler/xyx.java willl it work?
+
+---
+
+**Cursor**
+
+Yes. **Subfolders are included.**
+
+`ingest_node` uses **`os.walk(project_root)`**, which walks the tree **recursively**. Any file whose path is under `--project-root` and whose extension is allowed (e.g. **`.java`**) is picked up, regardless of depth — e.g. `repo/src/controller/Xyz.java` becomes a relative key like `src/controller/Xyz.java` after `relative_to(root)`.
+
+Skipped directory **names** (not “anything under src”) are only these fixed sets: **`.git`, `.venv`, `node_modules`, `__pycache__`, `dist`, `build`**. So `src/...` is walked normally.
+
+**Requirement:** `--project-root` must be the **repository root** (or whatever root you want as the prefix for stored `file_path`s), e.g. the folder that contains `src`, not only `src` unless you intentionally want paths relative to `src`.
+
+---
+
+**User**
+
+@CodeGraph_Agent_Dev_Guide.pdf  create markdown
+
+---
+
+**Cursor**
+
+Searching for the PDF and converting it to Markdown.
+
+
+
+Creating a structured Markdown guide from the PDF content we extracted.
+
+
+
+Can't write files while **Ask mode** is on. Switch to **Agent mode** if you want this saved under `docs/CodeGraph_Agent_Dev_Guide.md` automatically.
+
+Here’s what was done: the PDF content was available as extracted text (32 pages). Below is a **Markdown version** you can paste into `docs/CodeGraph_Agent_Dev_Guide.md` yourself, or re-request in Agent mode to create the file on disk.
+
+---
+
+**File to create:** `docs/CodeGraph_Agent_Dev_Guide.md`
+
+The full write was blocked; use **Agent mode** and ask: *“Save the CodeGraph Agent dev guide as `docs/CodeGraph_Agent_Dev_Guide.md`”* and I’ll write the complete document.
+
+**Summary of what the Markdown should contain:**
+
+- Title, version note, and a **disclaimer** that the PDF describes a **tutorial/reference** stack (LangGraph + Ollama + sentence-transformers + simpler schema) while **this repo (CodeGraphh)** may differ (`README.md` / `ARCHITECTURE_AND_RUNBOOK.md`).
+- **TOC** for all 19 sections from the PDF.
+- Sections **1–4**: goals, architecture diagram (text), prerequisites, `.env`, project layout.
+- **5–6**: PostgreSQL schema overview + state (without pasting every line of PDF code unless you want a 1:1 code dump).
+- **7–13
+
+---
+
+**User**
+
+according ti this our orcastrator should automaticallyu decide what to call right? or we are coreect
+
+---
+
+**Cursor**
+
+Checking how our graph routes work versus a fully automatic orchestrator.
+
+
+
+You’re **partly** right: the **graph orchestrator** does decide the **next step automatically**, but only **within the rules** this codebase encodes — and it’s **not** the same as “the model picks everything.”
+
+### What runs automatically (LangGraph)
+
+In `graph.py` the flow is **fixed**, then **one branch** is chosen:
+
+1. **`router_node`** always runs (classifies intent / query type).
+2. **`kg_retriever_node`** always runs next (always retrieve from the KG / vectors first).
+3. **`post_kg_router_node`** sets **`route_taken`** (`kg_only` vs `kg_plus_llm`) from **mode**, **`use_llm`**, **`query_type`**, **`kg_hits`** (see `nodes/post_kg_router.py`).
+4. **`add_conditional_edges`** calls **`_route_after_post_kg`**: if `route_taken == "kg_plus_llm"` → **`llm_node`**, else → **`synthesiser_node`** directly.
+
+So **after** the KG step, the orchestrator **automatically** decides whether to call the **LLM** or go **straight to the synthesiser** — you don’t manually invoke `llm_node` vs `synthesiser_node` per request in application code.
+
+### What is *not* fully “automatic” from the question alone
+
+- **`mode`** (`cpu_first`, `gpu_first`, `vector_rag`, `hybrid`) is chosen by the **client** (CLI / `POST /query` / Streamlit), not inferred by the graph from the text alone.
+- **`use_llm`** is also a **caller flag** (with policy inside `post_kg_router`).
+
+So: **automatic branching inside the graph — yes** (especially LLM vs no-LLM after KG). **Fully automatic choice of retrieval mode from the question — no**; that’s **policy + your inputs**.
+
+### Compared to the PDF “junior guide”
+
+That guide’s **ingest** vs **query** graphs and **router → KG *or* LLM** first are a **different shape** than **CodeGraphh**, which is **router → KG always → post-router → maybe LLM**. Your design is still coherent; it’s just **“KG-first, then maybe LLM”** instead of **“router picks KG path vs LLM path up front.”**
+
+**Bottom line:** you are **correct** that the **orchestrator** decides whether to call the **LLM** after retrieval, according to **`post_kg_router_node`** + **`route_taken`**. You are **not** claiming the system auto-picks **`cpu_first` vs `vector_rag`** unless you add that logic yourself — today that’s **explicit** on each request.
+
+---
+
+**User**
+
+Add the automtic mode also if its kg jsut give the code or llm go to llm also when i call who calls thsi it should give the caller and if i do  xyz_method it shoudl give the code right ?
+
+---
+
+**Cursor**
+
+Implementing an `auto` mode that selects retrieval and KG-vs-LLM routing, and improving handling of bare symbol queries and "who calls" queries. Reviewing the router, post-KG router, retriever, and API.
+
+
+
+Implementing `auto` mode, router hints for LLM, bare-symbol structural routing, safer "who calls this" handling, and richer KG output (signature + raw_text) where we extend SELECTs.
+
+
+
+Implementing: adding `_effective_retrieval_mode` and token logic to `kg_retriever.py`, updating `_row_to_node` and CPU-first SQL selects, then updating router, post_kg_router, synthesiser, API, Streamlit, main, state, and tests.
+
+
+
+Here’s what was implemented:
+
+### 1. **`auto` mode** (`mode=auto` in API, CLI, Streamlit)
+- **`kg_retriever`**: Resolves `auto` → **`cpu_first`** for structural intents (`callers`, `callees`, `where_defined`, `imports`) or when `query_type` is structural; otherwise → **`vector_rag`** if pgvector is on, else **`cpu_first`** (`_effective_retrieval_mode` in `nodes/kg_retriever.py`).
+- **`post_kg_router`**: **`kg_plus_llm`** if `use_llm`, **`router_suggest_llm`** (explain / why / …), **`kg_hits == 0` and semantic**; otherwise **`kg_only`** when there are hits (`nodes/post_kg_router.py`).
+
+### 2. **Router: bare symbol = definition lookup**
+- A query that is only an identifier like `run_query` or `pkg.mod.MyClass` is treated as **structural** with intent **`where_defined`** (`nodes/router.py`).
+- **`router_suggest_llm`**: `True` when the query mentions explain/why/summarize/how or **`use_llm`** is on; passed into **`decide_route_after_kg`** (`state.py` + `router.py`).
+
+### 3. **`who calls …` / callers**
+- **`_extract_token`**: Handles **`who calls this method FooBar`** → **`FooBar`**; demonstratives **`this`/`that`/…** scan for a real identifier (`nodes/kg_retriever.py`).
+- **`who calls this`** alone (no symbol): **no bogus SQL** — returns **0 rows** (empty `kg_results`). Use a real name, e.g. **`who calls run_query`**.
+
+### 4. **Richer KG answers (code)**
+- CPU-first SQL for callers / callees / imports / default node search now selects **`signature`** and **`raw_text`** (`nodes/kg_retriever.py`).
+- **`_row_to_node`** maps optional 8th/9th columns.
+- **`synthesiser_node`**: For KG-only answers, appends **signature** (truncated) and **code** from **`raw_text`** (up to 2000 chars per row) (`nodes/synthesiser.py`).
+
+### 5. **API / CLI / UI**
+- **`/query`** and **`/query/stream`**: allow **`auto`**; unknown modes still fall back to **`cpu_first`** (`ui/api.py`).
+- **`main.py`**: **`auto`** in **`_CLI_MODES`** and **`--mode`** help.
+- **Streamlit**: **`auto`** in the mode list; **4-mode compare** still runs only **`cpu_first` … hybrid`** via **`COMPARE_MODE_ORDER`** (`ui/streamlit_app.py`).
+
+### 6. **Tests**
+- `tests/unit/test_kg_retriever_token.py` — token extraction.
+- `tests/unit/test_post_kg_router_auto.py` — **`auto`** routing.
+- Updated **`test_post_kg_router.py`** (new **`router_suggest_llm`** arg).
+- **`test_langgraph_router.py`** — bare symbol + **`router_suggest_llm`** on explain.
+
+**Usage:** e.g. `py -3 main.py query --mode auto --repo-id local --commit-hash HEAD "who calls run_query"` or `"router_node"` for definition-style hits with snippets when **`raw_text`** was stored at ingest.
+
+**Tests:** 43 passed in the focused run (including these files).
+
+---
+
+**User**
+
+run and testshow the rest ,also the matics should be there in auto as well run fe and be to test .Run  de and be after that i wil test give soem example questions update reade asw well 
+
+
+---
+
+**Cursor**
+
+Running the full unit test suite, ensuring metrics include `auto`, starting the API and Streamlit for a quick smoke check, and updating the README with `auto` mode and example questions.
+
+
+
+Running the full unit test suite, adding an `auto` query to `demo_perf_smoke.py`, and updating the README with `auto` mode and example questions.
+
+
+
+Here’s what was run and what changed.
+
+### Tests (`tests/unit`)
+- **`58 passed`** in ~1.7s (full `tests/unit` suite).
+
+### Metrics with **`auto`**
+- **`metrics.demo_perf.mode`** is **`"auto"`** when you pass **`"mode":"auto"`** (same folding path as other modes). Verified with a live **`POST /query`** while **`DEMO_MONITORING_ENABLED=true`**: response included **`demo_perf`** with **`mode": "auto"`**, latencies, GPU block, etc.
+- **`tools/demo_perf_smoke.py`** now runs an extra **`auto`** query after **`cpu_first`**, so smoke checks **`auto`** + **`demo_perf`** in one script.
+
+### Backend / frontend smoke
+- Started **uvicorn** on **`127.0.0.1:8010`**, **`GET /health`** → `{"status":"ok"}`.
+- **`POST /query`** with **`mode":"auto"`** succeeded via **`Invoke-RestMethod`** (PowerShell mangles **`curl.exe -d "{...}"`** JSON).
+- Stopped that uvicorn process afterward.
+- **Streamlit** was not started here (long-lived UI); README already has the exact commands.
+
+### README updates
+- **`auto`** in the modes tables, HLD note, definitions table, sample-questions table, CLI flags, PowerShell examples, **`curl` + `Invoke-RestMethod`** examples (including **`auto`**), chat **`/mode auto`**, demo smoke description, and a short note that **`demo_perf.mode`** reflects the requested mode (**`auto`** included).
+
+---
+
+### How you can run BE + FE locally
+
+**Terminal 1 — API**
+
+```powershell
+Set-Location "e:\AnyhtonLLM\CodeGraphh"
+$env:PYTHONPATH="e:\AnyhtonLLM\CodeGraphh"
+py -3 -m uvicorn ui.api:app --host 127.0.0.1 --port 8004
+```
+
+
+
+---
+
+**User**
+
+Keep the cli intraction more simple like prompt user if they do mistypep or spelling msitake keep it like real agent flow
+
+---
+
+**Cursor**
+
+Reviewing the CLI chat loop and improving handling of typos and unknown input.
+
+
+
+Implementing fuzzy matching for chat commands and mode names, friendlier prompts, and adding the `auto` option to the interactive menu.
+
+
+
+Adding fuzzy helpers and rewriting `_chat_handle_line`. Simplifying the menu's fuzzy-choice logic to avoid incorrect digit remapping.
+
+
+
+Implementing `_slash_command_and_rest`, `_fuzzy_builtin_word`, `_resolve_cli_mode`, `_fuzzy_on_off`, simplifying the menu loop, and rewriting `_chat_handle_line`.
+
+
+
+Tightening menu fuzzy matching: high cutoff can map "7" → "6". Restricting fuzzy to back/quit synonyms only.
+
+
+
+Here is what was implemented.
+
+### Behavior (`main.py`)
+- **Single-word typos** (no leading `/`, one token, length ≤ 22): maps like `hlp` → help, `exsit` → exit, `setings` → settings, `meny` → menu, with a short line such as `(read 'exsit' as 'exit')` when correction was fuzzy.
+- **Slash lines**: first token is matched with `difflib` to `/mode`, `/llm`, `/stream`, `/help`, `/settings`, `/menu` (e.g. `/modem` → `/mode`). Unknown `/…` gets **Did you mean `…`?** or a short list of valid slash commands.
+- **`/mode`**: mode name is resolved with close matches (e.g. `vectro_rag` → `vector_rag`) and applies the resolved mode; garbage still gets a **Did you mean …?** when possible.
+- **`/llm` and `/stream`**: `on`/`off` tolerate small typos (e.g. `oen` → on).
+- **Banner / help**: shorter copy and a line that typos are OK.
+- **Mode menu**: **`auto`** is option **5**, **toggle LLM** is **6**; fuzzy only for **leave menu** (`bac`, `quit`, `done`, …), not for digits (avoids `7` → `6`).
+
+### Tests
+- `tests/unit/test_chat_cli.py` — 11 tests for the helpers and `_chat_handle_line`.
+- **`pytest tests/unit`** — **69 passed**.
+
+If you want the agent to **auto-apply** “Did you mean …?” for unknown slash verbs (not only suggest), say so and we can tighten that flow.
+
+---
+
+**User**
+
+update readme
+
+---
+
+**Cursor**
+
+Updating the README in the Quick start, Metrics/CLI table, project structure, and Commands and CLI reference sections to document typo-friendly chat behavior.
+
+
+
+Summary of README updates:
+
+### Changes
+1. **Metrics / CLI table** — The **`python main.py chat`** row now mentions typo-tolerant input (`hlp`, `exsit`, `/modem`, `vectro_rag`) and points to the chat section.
+2. **Project structure** — The **`main.py`** row notes the interactive chat loop and **`difflib`**-based fuzzy matching.
+3. **Quick start** — The chat bullet lists **`settings`**, slash commands **`/help`**, **`/settings`**, **`/menu`**, and that typos get corrections or **Did you mean …?**.
+4. **[Commands and CLI reference](#commands-and-cli-reference) → CLI: chat** — Replaced the one-liner with a short spec: NL vs built-ins vs slash commands, fuzzy behavior, valid modes, **`/llm`** / **`/stream`**, unknown **`/`** handling, and the **menu** layout (**1–5** modes including **`auto`**, **6** LLM toggle, **0**/back).
+5. **Commands cheat sheet** — Interactive CLI row links to that section; unit tests row mentions **`tests/unit/test_chat_cli.py`**.
+
+Anchor used for in-doc links: **`#cli-chat-interactive`** (standard slug from the heading **`### CLI: **chat** (interactive)`**).
+
+---
+
+**User**
+
+give run command 
+
+---
+
+**Cursor**
+
+From the repo root (`e:\AnyhtonLLM\CodeGraphh`), typical **run** commands:
+
+**PowerShell (set path once):**
+```powershell
+Set-Location "e:\AnyhtonLLM\CodeGraphh"
+$env:PYTHONPATH="e:\AnyhtonLLM\CodeGraphh"
+```
+
+**One-shot query:**
+```powershell
+py -3 main.py query --repo-id local --commit-hash HEAD --mode cpu_first "who calls run_query"
+```
+
+**Interactive chat:**
+```powershell
+py -3 main.py chat --repo-id local --commit-hash HEAD --mode cpu_first
+```
+
+**Ingest (before querying):**
+```powershell
+py -3 main.py ingest --project-root "e:\AnyhtonLLM\CodeGraphh" --repo-id local --commit-hash HEAD
+```
+
+**API:**
+```powershell
+py -3 -m uvicorn ui.api:app --host 127.0.0.1 --port 8004
+```
+
+**Streamlit (with API already running):**
+```powershell
+$env:CODEGRAPH_UI_API_BASE="http://127.0.0.1:8004"
+$env:CODEGRAPH_REPO_ID="local"
+$env:CODEGRAPH_COMMIT_HASH="HEAD"
+py -3 -m streamlit run ui/streamlit_app.py --server.port 8502 --server.headless true
+```
+
+Use the same `--repo-id` / `--commit-hash` you used for **ingest**; adjust `--project-root` if your indexed repo is elsewhere.
+
+---
+
+**User**
+
+is there no automatic orcartion in cli?
+
+
+---
+
+**Cursor**
+
+You probably mean **orchestration**.
+
+**There is automatic orchestration for each question** — you don’t manually run router → retriever → LLM → synthesiser. A single **`python main.py query "…"`** or each line you send in **`chat`** goes through **`run_query()`**, which invokes the **LangGraph** in `graph.py` (router → KG retriever → post-KG router → optional LLM → synthesiser). That’s all wired in code, not something you drive step-by-step in the CLI.
+
+**What the CLI does *not* do** is an **autonomous, multi-turn agent** that keeps planning and calling tools without you: **`chat`** is a **REPL** — it waits for your input each turn. There’s no built-in “keep going until the task is done” loop or automatic follow-up questions unless you type them.
+
+So in short: **orchestration of the query pipeline = automatic per run**; **orchestration of an open-ended agent session = not automatic** — you steer each turn from the keyboard.
+
+---
+
+**User**
+
+You are a senior engineer continuing implementation of an existing project named **CodeGraph Agent**.
+
+## Product goal
+
+This system is a **CPU-first / knowledge-graph-first coding assistant**.
+
+Target behavior:
+- answer most structural codebase questions from PostgreSQL knowledge graph retrieval,
+- minimize GPU / LLM usage,
+- only call the LLM for explanation, synthesis, ambiguity resolution, or low-confidence/no-hit cases,
+- make performance measurable across CPU-first vs GPU-assisted paths.
+
+The current project already has:
+- `main.run_query()` as the single query entrypoint,
+- LangGraph pipeline in `graph.py`,
+- router, KG retriever, post-KG router, llm node, synthesiser,
+- ingest pipeline,
+- PostgreSQL + optional pgvector,
+- monitoring and benchmark support,
+- API and Streamlit UI,
+- runtime modes: `auto`, `cpu_first`, `gpu_first`, `vector_rag`, `hybrid`.
+
+Your job is to **implement the remaining missing or weak pieces**, not redesign everything from scratch.
+
+---
+
+## First task: inspect current project and build a gap list
+
+Before editing code:
+1. inspect the current codebase,
+2. compare implementation vs README / runbook claims,
+3. identify what is incomplete, weak, fragile, or inconsistent,
+4. produce a short implementation plan,
+5. then start making changes.
+
+Focus on mismatch between:
+- documented behavior,
+- actual routing behavior,
+- actual retrieval quality,
+- actual graph quality,
+- actual benchmark usefulness.
+
+---
+
+## High-priority implementation goals
+
+Implement or strengthen these areas in priority order.
+
+### 1. Strengthen graph quality
+Improve the ingest + AST + KG writing flow so the graph is genuinely useful for structural code questions.
+
+Must support or improve:
+- symbol extraction quality,
+- fully-qualified naming consistency,
+- parent/child relationships,
+- file/module containment edges,
+- import edges,
+- inheritance edges,
+- function/method call edges,
+- better symbol resolution for same-name symbols,
+- repo_id + commit_hash scoping consistency.
+
+If call edge generation is weak or missing, implement it properly.
+If import / contains / defines edges are weak, fix them.
+
+### 2. Make CPU-first path truly strong
+Strengthen the non-LLM path so these queries are handled reliably without LLM:
+- where is symbol defined
+- who calls X
+- what does X call
+- what imports module/file
+- which classes inherit from X
+- what functions/classes are in file/module
+- dependency / impact style structural lookups
+
+Improve retrieval precision before increasing LLM usage.
+
+### 3. Make routing deterministic and explainable
+Ensure:
+- `post_kg_router` is the final routing authority,
+- `cpu_first` avoids unnecessary vector/LLM calls,
+- `auto` is explainable and deterministic,
+- `gpu_first` behavior is deliberate,
+- route selection is based on query type, mode, `use_llm`, and KG hit quality.
+
+Add comments/tests if needed so routing behavior is easy to verify.
+
+### 4. Improve retrieval quality
+In `kg_retriever.py` and related DB query helpers:
+- make structural query parsing more robust,
+- improve symbol extraction from NL query,
+- add explicit retrieval strategies by query type,
+- avoid over-reliance on loose `ILIKE`,
+- prefer exact match, FQN match, scoped symbol match, then fallback,
+- improve vector retrieval only for semantic modes,
+- improve hybrid retrieval with bounded graph expansion,
+- return evidence in a form synthesiser can present clearly.
+
+### 5. Improve synthesised answers
+Make answers better for both:
+- pure KG answers,
+- KG + LLM answers.
+
+For KG-only:
+- present exact evidence,
+- include file path, line range, symbol type, and relation,
+- avoid vague prose.
+
+For KG+LLM:
+- pass concise structured evidence,
+- avoid bloated prompts,
+- cite concrete files/symbols in response,
+- preserve CPU-first spirit.
+
+### 6. Benchmarks and metrics
+Strengthen the benchmark/evaluation layer so the demo can prove:
+- latency difference,
+- fraction of KG-only vs KG+LLM,
+- CPU time,
+- LLM time,
+- evidence hit rate,
+- route mix by mode,
+- meaningful CPU-first vs GPU-first comparison.
+
+If current benchmark queries are weak, improve them.
+If metrics aggregation is incomplete, implement it.
+If output report format is weak, improve it.
+
+### 7. Monitoring reliability
+Improve demo monitoring so it is trustworthy enough for internal demo claims:
+- clear separation of wall-clock latency vs CPU time,
+- accurate request-level route/mode capture,
+- stable `demo_perf` payload,
+- better handling when GPU metrics are unavailable,
+- clear labels for “GPU during”, “CPU process time”, etc.
+
+### 8. Production-readiness basics
+Implement practical missing pieces only if not already done:
+- safer config validation,
+- better error handling,
+- DB query resilience,
+- timeout handling around LLM calls,
+- consistent logging,
+- tests for critical routing/retrieval behavior.
+
+Do not overbuild auth/multi-tenant enterprise features unless clearly missing from current architecture and easy to add safely.
+
+---
+
+## Working rules
+
+### Preserve architecture
+Do not rewrite the project from scratch.
+Preserve:
+- `main.run_query()` as the main entrypoint,
+- LangGraph orchestration,
+- current mode model,
+- current API/CLI contract where reasonable.
+
+### Refactor only when justified
+Refactor only if it materially improves:
+- correctness,
+- CPU-first behavior,
+- maintainability,
+- observability.
+
+### Prefer incremental changes
+Implement in small, reviewable steps.
+
+### Be explicit
+When making a change:
+- explain why,
+- list affected files,
+- keep behavior aligned with product goal.
+
+---
+
+## Expected deliverables
+
+### A. First output before coding
+Provide:
+1. a concise gap analysis,
+2. prioritized implementation plan,
+3. list of files you will edit first.
+
+### B. Then implement in phases
+Use this phase order:
+
+#### Phase 1 — structural retrieval foundation
+- graph extraction improvements,
+- DB query improvements,
+- symbol resolution,
+- stronger KG-only answers.
+
+#### Phase 2 — routing and policy
+- post-KG routing cleanup,
+- deterministic mode behavior,
+- CPU-first safeguards.
+
+#### Phase 3 — evaluation and monitoring
+- benchmark improvements,
+- metrics/reporting improvements,
+- route/latency visibility.
+
+#### Phase 4 — hardening
+- tests,
+- error handling,
+- cleanup,
+- doc updates.
+
+### C. After each phase
+Provide:
+- what changed,
+- why it changed,
+- how to verify,
+- any migration or re-ingest needed.
+
+---
+
+## Must-check files
+
+Review and modify as needed:
+- `main.py`
+- `graph.py`
+- `state.py`
+- `config.py`
+- `db/schema.py`
+- `db/queries.py`
+- `nodes/ingest.py`
+- `nodes/ast_builder.py`
+- `nodes/kg_writer.py`
+- `nodes/router.py`
+- `nodes/kg_retriever.py`
+- `nodes/post_kg_router.py`
+- `nodes/llm_node.py`
+- `nodes/synthesiser.py`
+- `evaluation/benchmark_runner.py`
+- `evaluation/metrics.py`
+- `evaluation/benchmark_queries.yaml`
+- `monitoring/*`
+- `ui/api.py`
+- `ui/streamlit_app.py`
+- `README.md`
+- `ARCHITECTURE_AND_RUNBOOK.md`
+
+---
+
+## Specific implementation expectations
+
+### Graph extraction
+Implement or improve support for:
+- `CONTAINS`
+- `DEFINES`
+- `IMPORTS`
+- `CALLS`
+- `INHERITS`
+
+If the project currently has only partial edges, complete the missing ones.
+
+### Retrieval strategies
+Support explicit query types such as:
+- `definition`
+- `callers`
+- `callees`
+- `imports`
+- `inherits`
+- `list_symbols`
+- `semantic_search`
+- `impact_analysis` (basic/bounded if possible)
+
+### Route behavior
+Expected policy:
+- `cpu_first`: prefer KG-only, avoid vector unless explicitly allowed by policy, avoid LLM unless required.
+- `auto`: choose retrieval style based on query type, then let post-KG router decide final route.
+- `gpu_first`: always allow LLM after retrieval.
+- `vector_rag`: vector-first.
+- `hybrid`: vector seed + graph expansion.
+
+### Benchmarks
+Ensure benchmark set includes:
+- structural queries,
+- semantic queries,
+- explanation queries,
+- negative/no-hit queries,
+- same query across multiple modes.
+
+### Tests
+Add at least:
+- routing unit tests,
+- retrieval unit tests for structural queries,
+- integration tests for end-to-end `run_query`,
+- benchmark smoke test,
+- monitoring fold test if missing.
+
+---
+
+## Coding quality expectations
+
+- Keep code modular and readable.
+- Add or improve docstrings where logic is subtle.
+- Prefer typed helpers.
+- Avoid duplicated SQL logic.
+- Avoid hidden magic behavior.
+- Keep prompts compact and deterministic.
+- Do not introduce unnecessary frameworks.
+
+---
+
+## Output format while working
+
+When responding:
+1. start with the current gap analysis,
+2. then give the phase plan,
+3. then begin implementation,
+4. show patches / edited files in logical chunks,
+5. include verification steps after each chunk.
+
+If you identify schema changes or re-ingest requirements, call them out explicitly.
+
+If something in the current code contradicts the README or runbook, fix either the code or the docs and explain which one was wrong.
+
+---
+
+**Cursor**
+
+Exploring the codebase to produce an evidence-based gap analysis and phased plan.
+
+
+
+Gathered evidence: no `INHERITS`/`DEFINES` in the repo; structural SQL relies heavily on `ILIKE`; router maps many “structural” patterns to `where_defined` intent; benchmarks omit `auto`; LLM timeouts exist in config.
+
+
+
+---
+
+**User**
+
+Add this also in plan
+Enhance the existing CodeGraph Agent CLI to make it genuinely interactive and metrics-driven.
+
+Current state:
+- `main.py` already supports `query` and `chat`
+- `run_query()` is the single backend entrypoint
+- metrics and `demo_perf` already exist
+- benchmark aggregation already exists
+
+Goal:
+Turn the CLI into an operator-friendly interactive console with strong metrics visibility and a comparison matrix.
+
+Implement the following:
+
+## 1. Improve chat/REPL UX
+Upgrade `main.py chat` into a richer interactive shell using `rich`.
+
+Add:
+- header/status line showing repo_id, commit_hash, mode, use_llm, stream, metrics toggle
+- better help panel
+- clearer command handling
+- colored output for mode, route, warnings, and errors
+
+## 2. Add compact query metrics panel
+After every query in chat mode, show:
+- mode
+- route_taken
+- query_type if available
+- kg_hits
+- evidence_files_count
+- latency_e2e_ms
+- latency_kg_ms
+- latency_llm_ms
+- cpu_process_time_ms
+- gpu_util_pct_during if present in metrics.demo_perf
+
+Use a neat table or panel, not raw JSON.
+
+## 3. Add compare command
+Add a command like:
+- `/compare <question>`
+- or `/matrix <question>`
+
+Behavior:
+- execute the same question across modes:
+  - cpu_first
+  - auto
+  - gpu_first
+  - vector_rag
+  - hybrid
+- collect result metrics from each run
+- print a rich markdown-style or table-style matrix with columns:
+  - mode
+  - route_taken
+  - kg_hits
+  - evidence_files_count
+  - latency_e2e_ms
+  - latency_kg_ms
+  - latency_llm_ms
+  - cpu_process_time_ms
+  - gpu_util_pct_during
+- highlight best latency and note which modes used LLM
+
+## 4. Add benchmark summary command
+Add `/bench` command in chat that:
+- loads benchmark definitions from `evaluation/benchmark_queries.yaml`
+- runs benchmark runner or equivalent internal calls
+- prints per-mode summary table using existing aggregates:
+  - p50_e2e_ms
+  - p90_e2e_ms
+  - avg_kg_ms
+  - avg_llm_ms
+  - avg_kg_hits
+  - fraction_kg_only
+  - kg_plus_llm_count
+  - kg_only_count
+
+## 5. Add session history
+Maintain in-memory session history in chat:
+- query id
+- question
+- mode
+- route
+- e2e latency
+- kg hits
+
+Add commands:
+- `/history`
+- `/last`
+- `/replay <id>`
+
+## 6. Keep architecture stable
+Do not duplicate query logic.
+Use `main.run_query()` as the backend for all interactive features.
+Do not break API or existing query command behavior.
+
+## 7. Update docs
+Update README CLI section to document:
+- interactive chat improvements
+- compare/matrix command
+- benchmark summary command
+- history/replay commands
+
+## 8. Tests
+Add tests for:
+- compare command formatting/data collection
+- history tracking
+- command parsing
+- benchmark summary rendering
+- no regression in existing chat command behavior
+
+Implementation guidance:
+- prefer `rich` over large framework changes
+- keep one-shot `query` command script-friendly
+- make chat mode human-friendly
+- degrade gracefully when `demo_perf` is absent
+
+Start by inspecting current CLI code in `main.py` and any tests under `tests/`.
+Then provide a concise plan before editing code.
+
+---
+
+**Cursor**
+
+Locating and updating the plan document to incorporate the CLI/Rich/metrics/compare/bench/history requirements.
+
+
+
+Updating the plan document: extending the overview, adding todos, and inserting a new "Track B — Interactive CLI" section with implementation constraints and test expectations.
+
+
+
+Here’s what was added to the plan file [`codegraph_gap_closure_94a1ba24.plan.md`](file:///C:/Users/Asus/.cursor/plans/codegraph_gap_closure_94a1ba24.plan.md):
+
+### Updates
+1. **Overview** — Describes **dual-track** work: Track A (graph → routing → benchmarks → hardening) and **Track B (CLI)**.
+2. **Gap analysis** — New **“CLI / operator console”** bullet: today’s `chat` vs the Rich/metrics/compare/bench/history target, and that **`query`** stays script-friendly.
+3. **Mermaid diagram** — **Track B** as its own subgraph (`Inspect → Rich UX → Compare/bench/history → Tests/docs`), with a dashed link from **Phase 3** to Track B for shared benchmark aggregates.
+4. **Section 5 — Track B** — Full spec aligned with your list:
+   - **5.1** Rich UX, header/status, metrics toggle, help panel, colors, slash/fuzzy extensions  
+   - **5.2** Post-query metrics table + `demo_perf` GPU when present  
+   - **5.3** `/compare` / `/matrix`, five modes, `run_query` only, best e2e + LLM usage  
+   - **5.4** `/bench` via `benchmark_runner` + `aggregate_*` tables + spinner  
+   - **5.5** Session history + `/history`, `/last`, `/replay`  
+   - **5.6** Architecture: no duplicate query path; optional small `cli_rich.py` if `main.py` grows  
+   - **5.7** README CLI updates  
+   - **5.8** Tests (compare, history, parsing, bench render, regression on existing chat behavior)
+5. **New todos** (8 items): `rich` dependency, REPL UX, metrics panel, compare/matrix, `/bench`, history/replay, tests+docs.
+
+**Open design note** in the plan: whether `/compare` uses the session’s `use_llm` for all five runs or a dedicated flag—implementer should pick one and document it in README.
+
+If you want this duplicated into the repo (e.g. `e:\AnyhtonLLM\CodeGraphh\.cursor\plans\`), say so and we can align that in Agent mode. To **start coding**, ask explicitly to execute the plan.
+
+---
+
+**User**
+
+Implement the plan as specified, it is attached for your reference. Do NOT edit the plan file itself.
+
+To-do's from the plan have already been created. Do not create them again. Mark them as in_progress as you work, starting with the first one. Don't stop until you have completed all the to-dos.
+
+---
+
+**Cursor**
+
+Implementing the full plan: starting Phase 1 (graph/retrieval) and proceeding through all todos. Marking the first todo in progress and inspecting the codebase.
+
+
+
+Implementing systematically: adding INHERITS extraction in `base.py`, then proceeding through router, retriever, synthesiser, and remaining tracks.
+
+
+
+Implementing `base.py` INHERITS helper and class-branch edges; updating router, kg_retriever, and synthesiser.
+
+
+
+Implementing core changes: adding `_extract_class_base_names` and INHERITS edges in `base.py`.
+
+
+
+Updating `kg_retriever.py`: extending `_TOKEN_PREFIX`, `_effective_retrieval_mode`, and adding SQL for `inherits`, `list_symbols`, and ordered structural queries.
+
+
+
+Continuing implementation: checking the repo state and completing remaining plan items.
+
+
+
+Fixing `cli_rich.py` (HAVE_RICH guard, replay `continue`, `/metrics`, Rich `add_row` compatibility), integrating it into `main.py`, adding `rich` to `pyproject.toml`, and adding tests plus README updates.
+
+
+
+Applying fixes and completing integration.
+
+
+
+Here’s what was completed to match the plan (plan file was not touched).
+
+### Track A — graph, retrieval, routing, benchmarks, hardening
+- **`INHERITS`** edges in [`nodes/extractors/base.py`](e:\AnyhtonLLM\CodeGraphh\nodes\extractors\base.py) (class bases + regex fallback) — **re-ingest** to populate edges.
+- **Router:** `inherits` / `list_symbols` in [`nodes/router.py`](e:\AnyhtonLLM\CodeGraphh\nodes\router.py); structural flag for those intents; inheritance no longer folded into `where_defined` when the query is about inheritance.
+- **`kg_retriever.py`:** `_effective_retrieval_mode` includes new intents; **`inherits`** / **`list_symbols`** SQL on `cpu_first` / `gpu_first`; exact-before-fuzzy **`ORDER BY`** for callers/callees/imports/default node search; hybrid neighbors include **`INHERITS`**.
+- **`synthesiser.py`:** KG-only header by **`router_intent`** (callers, callees, imports, inherits, etc.).
+- **`post_kg_router.py`:** `auto` + semantic + **0 hits** + no LLM flags → **`kg_only`** (was always `kg_plus_llm`); test updated in [`tests/unit/test_post_kg_router_auto.py`](e:\AnyhtonLLM\CodeGraphh\tests\unit\test_post_kg_router_auto.py).
+- **`llm_node.py`:** Compact evidence line + intent in the prompt.
+- **Benchmarks:** [`evaluation/benchmark_queries.yaml`](e:\AnyhtonLLM\CodeGraphh\evaluation\benchmark_queries.yaml) — `auto` rows + inherits smoke; [`evaluation/metrics.py`](e:\AnyhtonLLM\CodeGraphh\evaluation\metrics.py) — CPU aggregates, **`fraction_kg_hits_positive`**, safer **`p90`**; [`evaluation/benchmark_runner.py`](e:\AnyhtonLLM\CodeGraphh\evaluation\benchmark_runner.py) — **`interpretation`** block.
+- **Hardening:** [`config.py`](e:\AnyhtonLLM\CodeGraphh\config.py) — non-empty **`postgres_dsn`**; [`db/connection.py`](e:\AnyhtonLLM\CodeGraphh\db\connection.py) — clearer **`psycopg2`** errors; [`monitoring/fold.py`](e:\AnyhtonLLM\CodeGraphh\monitoring\fold.py) — docstring on GPU / **`gpu_status`**.
+- **Docs:** [`README.md`](e:\AnyhtonLLM\CodeGraphh\README.md) (Rich chat, `/compare`, `/bench`, history, re-ingest); [`ARCHITECTURE_AND_RUNBOOK.md`](e:\AnyhtonLLM\CodeGraphh\ARCHITECTURE_AND_RUNBOOK.md) (`auto`, **`INHERITS`**, intents).
+
+### Track B — Rich CLI
+- **`rich`** in [`pyproject.toml`](e:\AnyhtonLLM\CodeGraphh\pyproject.toml) + **`[tool.setuptools] py-modules = ["main", "cli_rich"]`**.
+- **[`cli_rich.py`](e:\AnyhtonLLM\CodeGraphh\cli_rich.py):** Rich loop, metrics panel + **`/metrics on|off`**, **`/compare`** / **`/matrix`**, **`/bench`**, **`/history`** / **`/last`** / **`/replay`**, warnings on 0 KG hits — all queries via injected **`run_query`**.
+- **[`main.py`](e:\AnyhtonLLM\CodeGraphh\main.py):** default chat uses Rich when import succeeds; **`--plain`** keeps the old loop; help text extended.
+
+### Tests
+- [`tests/unit/test_cli_rich_commands.py`](e:\AnyhtonLLM\CodeGraphh\tests\unit\test_cli_rich_commands.py) — parse, history, compare mock, **`metrics_snapshot`**, benchmark table text.
+- [`tests/unit/test_langgraph_router.py`](e:\AnyhtonLLM\CodeGraphh\tests\unit\test_langgraph_router.py) — inherits + list_symbols.
+- [`tests/unit/test_metrics_aggregate.py`](e:\AnyhtonLLM\CodeGraphh\tests\unit\test_metrics_aggregate.py) — aggregate CPU + hit fraction.
+
+**Verification:** `pip install -e ".[dev]"` (pulls **`rich`** from main deps) then `pytest tests/unit` — **79 passed** in the last run.
+
+**Optional:** `python main.py chat --repo-id local --commit-hash HEAD` (Rich) vs `... chat --plain ...` (legacy). After code changes that add **`INHERITS`**, run **ingest** again for your repo.
+
+---
+
+**User**
+
+Audit this entire CodeGraph Agent project and tell me exactly what is already implemented, what is partially implemented, and what is still remaining.
+
+I want a strict implementation audit against the intended product behavior.
+
+## Reference behavior to verify against
+
+The project is intended to be a CPU-first / knowledge-graph-first code intelligence agent with:
+
+- ingest pipeline that parses a repo and writes symbols + edges to PostgreSQL,
+- query pipeline: `run_query()` -> `router` -> `kg_retriever` -> `post_kg_router` -> optional `llm_node` -> `synthesiser`,
+- runtime modes:
+  - `auto`
+  - `cpu_first`
+  - `gpu_first`
+  - `vector_rag`
+  - `hybrid`
+- metrics including:
+  - `latency_e2e_ms`
+  - `latency_router_ms`
+  - `latency_kg_ms`
+  - `latency_llm_ms`
+  - `latency_synth_ms`
+  - `cpu_process_time_ms`
+  - optional `metrics.demo_perf`
+- CLI with `query` and `chat`
+- benchmark framework
+- monitoring support
+- API support
+- Streamlit support
+
+## Your task
+
+Inspect the whole codebase and produce a **structured audit report**.
+
+Do NOT just summarize README.
+Inspect actual code and compare implementation vs intended behavior.
+
+## Output format
+
+Return the result in these sections:
+
+# 1. Executive status
+- overall implementation status in percent
+- short summary of what is working
+- short summary of what is still missing
+
+# 2. Feature audit table
+Create a table with columns:
+- Area
+- Expected behavior
+- Current implementation status (`Done`, `Partial`, `Missing`, `Unclear`)
+- Evidence (file names / functions / classes)
+- Notes / gaps
+
+Areas to audit:
+- ingest pipeline
+- AST extraction
+- graph schema
+- node/edge writing
+- routing
+- post-KG routing
+- cpu_first behavior
+- auto behavior
+- gpu_first behavior
+- vector_rag behavior
+- hybrid behavior
+- LLM integration
+- synthesiser quality
+- metrics generation
+- demo_perf monitoring
+- CLI query UX
+- CLI chat UX
+- comparison matrix support
+- benchmark runner
+- benchmark aggregation
+- API
+- Streamlit UI
+- tests
+- docs accuracy
+
+# 3. File-by-file implementation map
+List the important files and for each file explain:
+- what it currently does
+- whether it is complete or partial
+- what remains to be done there
+
+Must include:
+- main.py
+- graph.py
+- state.py
+- config.py
+- db/schema.py
+- db/queries.py
+- nodes/ingest.py
+- nodes/ast_builder.py
+- nodes/kg_writer.py
+- nodes/router.py
+- nodes/kg_retriever.py
+- nodes/post_kg_router.py
+- nodes/llm_node.py
+- nodes/synthesiser.py
+- monitoring/*
+- evaluation/benchmark_runner.py
+- evaluation/metrics.py
+- evaluation/benchmark_queries.yaml
+- ui/api.py
+- ui/streamlit_app.py
+- tests/*
+- README.md
+- ARCHITECTURE_AND_RUNBOOK.md
+
+# 4. Behavior verification
+For each of these example queries, explain what path the system currently takes based on code, not guesswork:
+
+- "Where is router_node defined?"
+- "Who calls run_query?"
+- "Postgres database connection settings"
+- "How does the LangGraph pipeline wire router and retriever?"
+- "Who calls nonexistent_symbol_xyz123?"
+
+For each query say:
+- likely mode(s) that work best
+- expected query_type
+- retrieval path
+- likely route_taken
+- whether LLM is used
+- whether the implementation seems reliable or weak
+
+# 5. CLI audit
+Check if chat/query CLI is truly interactive and good for demos.
+
+Answer:
+- what commands exist now
+- whether typo correction exists
+- whether metrics are visible
+- whether matrix/compare command exists
+- whether history/replay exists
+- what is missing for a strong demo CLI
+
+# 6. Metrics and benchmark audit
+Check whether the project can already prove CPU-first vs GPU-assisted performance.
+
+Answer:
+- are per-query metrics generated correctly
+- are route mix metrics present
+- does benchmark runner compare modes
+- is there already a matrix/report view
+- what is still missing to make the benchmark demo strong
+
+# 7. Tests and proof
+List:
+- tests that exist
+- what they actually validate
+- critical areas with no tests
+
+If possible, run tests and report pass/fail.
+
+# 8. Remaining work list
+Produce a prioritized remaining work plan:
+
+## Critical
+## High
+## Medium
+## Nice-to-have
+
+Each item should include:
+- why it matters
+- files likely involved
+- whether it needs re-ingest, schema migration, or env changes
+
+# 9. Verification commands
+Give exact commands I can run to verify each major area manually:
+- ingest
+- query
+- chat
+- benchmark
+- API
+- monitoring
+- tests
+
+# 10. Final verdict
+Give a blunt answer:
+- Is this project demo-ready?
+- Is it architecture-complete but UX-incomplete?
+- Is it partially implemented?
+- What are the top 5 missing pieces?
+
+Important:
+- Base the audit on actual code inspection.
+- If something is documented but not implemented, call it out.
+- If something is implemented but undocumented, call that out too.
+- Be specific and cite file/function names.
+
+---
+
+**Cursor**
+
+Inspecting key implementation paths across the codebase to produce an evidence-based audit.
+
+
+
+# 1. Executive status
+
+- **Overall implementation status:** roughly **78%** of the intended “CPU-first KG agent + observability + surfaces” product (core pipeline and surfaces are in place; graph quality, LLM edge cases, benchmark storytelling, and some tests remain thinner than the ambition).
+- **What is working:** End-to-end **ingest → Postgres**, **LangGraph** query path **`run_query()` → `router_node` → `kg_retriever_node` → `post_kg_router_node` → optional `llm_node` → `synthesiser_node`**, five **modes**, **metrics** + optional **`demo_perf`**, **FastAPI** + **Streamlit**, **CLI `query`/`chat`**, **benchmark runner** + **aggregates**, **Rich** chat with **compare/bench/history** when not `--plain`.
+- **What is still missing or weak:** No true **“impact analysis”** retrieval; **CALLS** precision is heuristic; **`gpu_first`** always hits LLM even with **empty KG**; **`llm_provider=none`** still returns a stub string as the “answer” on **`kg_plus_llm`** instead of falling back to KG formatting; **benchmark** does not auto-run a **single-question × all modes** matrix (that’s **`/compare`** in chat only); **no DB-backed `run_query` integration tests** in unit suite; **`route_taken: clarify`** in `state.py` is **unused**.
+
+---
+
+# 2. Feature audit table
+
+| Area | Expected behavior | Status | Evidence | Notes / gaps |
+|------|---------------------|--------|----------|--------------|
+| Ingest pipeline | Walk repo, checksums, incremental purge | **Done** | `nodes/ingest.py`, `main.py` ingest cmd | Depends on DB + project root. |
+| AST extraction | Tree-sitter + per-language extractors | **Partial** | `nodes/ast_builder.py`, `nodes/extractors/*` | Quality varies by language; fallback regex path exists in `base.py`. |
+| Graph schema | `kg_nodes`, `kg_edges`, `ingest_log`, optional vector | **Done** | `db/schema.py` | `rel_type` is free TEXT — no migration for new edge types. |
+| Node/edge writing | Upsert nodes, resolve IDs, replace edges per file | **Done** | `nodes/kg_writer.py`, `db/queries.py` | Edges skipped if FQN not resolved (`kg_writer_node`). |
+| Routing | `query_type`, `router_intent`, confidence, suggest LLM | **Done** | `nodes/router.py` | “Depends/impact” still tends to fold toward generic structural/`where_defined`-style retrieval, not dedicated impact SQL. |
+| Post-KG routing | Deterministic `kg_only` vs `kg_plus_llm` | **Done** | `nodes/post_kg_router.py` `decide_route_after_kg` | `auto` + explain/`use_llm` forces LLM before hit count; semantic 0-hit + no LLM → `kg_only` (recent behavior). |
+| `cpu_first` | SQL structural paths, no vector branch | **Done** | `kg_retriever_node` `mode == "cpu_first"` | Still relies on LIKE/ordering heuristics; no cross-file symbol disambiguation. |
+| `auto` | Map retrieval to cpu vs vector then post-route | **Done** | `_effective_retrieval_mode` in `nodes/kg_retriever.py` | Same SQL/vector code paths as explicit modes after remap. |
+| `gpu_first` | Always LLM after KG | **Done** | `decide_route_after_kg` | **Always** `kg_plus_llm` even if KG empty — can waste LLM budget / odd prompts. |
+| `vector_rag` | Vector primary + LIKE fallback | **Done** | `kg_retriever.py` | Needs embeddings + pgvector per config. |
+| `hybrid` | Vector seeds + edge expansion | **Done** | `kg_retriever.py` | Caps `HYBRID_*`; includes `INHERITS` in neighbor rel set. |
+| LLM integration | HTTP providers, timeout, stream | **Partial** | `nodes/llm_node.py` | Providers implemented; **`none`** short-circuits with fixed message; no “skip LLM if no evidence” policy inside `llm_node`. |
+| Synthesiser quality | KG bullets + metrics + demo_perf fold | **Partial** | `nodes/synthesiser.py` | KG formatting improved by intent header; LLM path = raw `llm_response` (no citation layer). |
+| Metrics generation | Stage latencies + CPU time | **Done** | `synthesiser_node` metrics dict | `gpu_util_hint` from LLM node is coarse / optional. |
+| `demo_perf` monitoring | Trace + fold + optional poll merge | **Done** | `graph.py` `_with_demo_monitor`, `monitoring/fold.py`, `main.run_query` refold | GPU metrics depend on NVML/smi; disclaimers in fold/README. |
+| CLI `query` | One-shot, JSON/verbose/plain answer | **Done** | `main.py` `query` subcommand | Script-friendly; no Rich requirement. |
+| CLI `chat` | Interactive + settings | **Done** | `main.py`, `_chat_handle_line`, `cli_rich.py` | Rich default; `--plain` for legacy. |
+| Comparison matrix | Same Q across modes | **Partial** | `cli_rich.py` `run_compare_modes`, `/compare` | **Chat only**; not in `query` or API. |
+| Benchmark runner | Run matrix from YAML | **Done** | `evaluation/benchmark_runner.py` | Each row is independent; not a built-in “one question all modes” report unless YAML duplicates. |
+| Benchmark aggregation | p50/p90, route mix, CPU stats | **Done** | `evaluation/metrics.py` | `fraction_kg_hits_positive`, CPU percentiles added; still no HTML report. |
+| API | `/query`, stream, metrics | **Done** | `ui/api.py` | Uses `main.run_query`. |
+| Streamlit UI | Query + metrics panels | **Done** | `ui/streamlit_app.py` (httpx `/query`) | Not audited line-by-line for parity with CLI Rich features. |
+| Tests | Unit + some integration | **Partial** | `tests/unit/*`, `tests/integration/*` | No full **`run_query`** against real Postgres in unit tests; kg SQL not integration-tested in CI by default. |
+| Docs accuracy | Match code | **Partial** | `README.md`, `ARCHITECTURE_AND_RUNBOOK.md` | Updated for Rich, `INHERITS`, `auto`; some runbook tables still “POC-level” vs full product. |
+
+---
+
+# 3. File-by-file implementation map
+
+| File | What it does | Complete? | Remaining |
+|------|----------------|------------|------------|
+| **`main.py`** | CLI `ingest`/`query`/`chat`; `run_query()`; chat fuzzy + Rich dispatch; `RequestPollSampler` merge | **Partial** | `query` has no compare matrix; Rich help still partly `print`-based; optional: export compare as JSON. |
+| **`graph.py`** | Compiles LangGraph; conditional edge after post-KG; demo wrappers | **Done** | Optional: `clarify` route unused in graph. |
+| **`state.py`** | `AgentState` TypedDict; `coalesce_query_repo_scope` | **Partial** | `route_taken` includes **`clarify`** but no node emits it — dead type. |
+| **`config.py`** | pydantic-settings; demo/LLM/embed knobs; DSN validator | **Done** | More validators (e.g. URL shapes) optional. |
+| **`db/schema.py`** | DDL for KG + vector indexes | **Done** | Migrations story is “re-init / manual” POC style. |
+| **`db/queries.py`** | Upsert, purge scope, edges | **Done** (as POC) | Hardening: retries, batching — light touch only (`get_conn` message). |
+| **`nodes/ingest.py`** | File discovery, checksums | **Done** | Large-repo perf not a focus. |
+| **`nodes/ast_builder.py`** | Parse + extract per file | **Done** | Quality = extractor quality. |
+| **`nodes/kg_writer.py`** | Write nodes/edges | **Done** | Silent skip unresolved FQNs — can hide missing edges. |
+| **`nodes/router.py`** | Regex/heuristic intents | **Partial** | No ML router; impact/dependency not first-class intent. |
+| **`nodes/kg_retriever.py`** | Mode-specific SQL/vector/hybrid; `auto` remap | **Partial** | Cross-symbol ambiguity; CALLS still approximate FQNs. |
+| **`nodes/post_kg_router.py`** | `decide_route_after_kg` | **Done** | Policy tuning (e.g. gpu_first w/ 0 hits) product decision. |
+| **`nodes/llm_node.py`** | httpx to Ollama/OpenAI-compat/local_oss | **Partial** | `provider none` on LLM route yields stub text, not synthesised KG. |
+| **`nodes/synthesiser.py`** | Final answer + metrics + `demo_perf` | **Partial** | No structured citations JSON; LLM answer not merged with KG list. |
+| **`monitoring/*`** | Sample, fold, ring buffer, GPU | **Done** (POC) | Trust/labels for GPU “during” are documented as hints. |
+| **`evaluation/benchmark_runner.py`** | YAML-driven `run_query` loop | **Done** | No parallel runs; no HTML; interpretation block is small. |
+| **`evaluation/metrics.py`** | `aggregate_runs` / `aggregate_by_mode` | **Done** | Could add p95, LLM token counts — not present. |
+| **`evaluation/benchmark_queries.yaml`** | Fixed scenario matrix | **Partial** | Coverage improved (`auto`, inherits smoke) but not exhaustive. |
+| **`ui/api.py`** | REST + metrics history | **Done** | No `/compare` endpoint. |
+| **`ui/streamlit_app.py`** | Browser UI over API | **Done** (assumed) | Feature parity with Rich chat not guaranteed. |
+| **`tests/*`** | Router, post-router, embeddings, monitoring, CLI, metrics | **Partial** | Missing: real DB `kg_retriever` SQL tests; E2E `run_query` integration in default unit run. |
+| **`README.md`** | Operator docs | **Done** (mostly) | Keep in sync when routing/policy changes. |
+| **`ARCHITECTURE_AND_RUNBOOK.md`** | Deep narrative | **Partial** | Some sections predate `INHERITS`/Rich; incrementally aligned. |
+| **`cli_rich.py`** | Rich REPL, `/compare`, `/bench`, history, metrics panel | **Done** | Not used when `--plain` or import fails; no session persistence to disk. |
+
+---
+
+# 4. Behavior verification (code-based paths)
+
+Assumptions: **ingested** repo, symbol **`router_node`** / **`run_query`** exist, **`LLM_PROVIDER`** default **`none`** unless stated.
+
+### “Where is router_node defined?”
+- **Best modes:** `cpu_first`, `auto` (structural → `_effective_retrieval_mode` → `cpu_first`).
+- **`query_type`:** `structural` (`router.py` phrase / pattern).
+- **`router_intent`:** `where_defined` (`classify_router_intent`).
+- **Retrieval:** `kg_retriever_node` `cpu_first` branch → `kg_nodes` SQL with exactness ordering (`nodes/kg_retriever.py`).
+- **`route_taken`:** `kg_only` for `cpu_first`/`auto` when `use_llm=false` and hits &gt; 0 (`post_kg_router.py`).
+- **LLM:** Not used on that route when `use_llm=false`.
+- **Reliability:** **Moderate–good** for symbols present in KG; weak if token matches many rows or wrong `repo_id`/`commit_hash`.
+
+### “Who calls run_query?”
+- **`query_type`:** `structural`; **`router_intent`:** `callers`.
+- **Retrieval:** `CALLS` join where callee matches token (`kg_retriever.py`).
+- **`route_taken`:** typically **`kg_only`** (same post-router rules).
+- **LLM:** No (with `use_llm=false`).
+- **Reliability:** **Moderate** — callee FQNs are often `file::name` stubs; multi-hop / overload resolution not modeled.
+
+### “Postgres database connection settings”
+- **`query_type`:** **`semantic`** (no structural phrase).
+- **`router_intent`:** **`semantic`** (unless other phrase matches first).
+- **Retrieval:** `vector_rag` / `hybrid` / `gpu_first` use vector path when pgvector on; `cpu_first` uses broad node LIKE on full query string as token (`_extract_token` falls back to full query).
+- **`route_taken`:** `vector_rag`/`hybrid`: `kg_only` if `use_llm=false`; `auto`: `kg_only` if hits &gt; 0 and no suggest-LLM; **`gpu_first`:** always **`kg_plus_llm`**.
+- **LLM:** Only if route `kg_plus_llm` and provider not `none`.
+- **Reliability:** **Good** with real embeddings + pgvector; **weak** on `cpu_first` (not true semantic retrieval).
+
+### “How does the LangGraph pipeline wire router and retriever?”
+- **`query_type`:** **`semantic`** (contains “how”).
+- **`router_suggest_llm`:** **True** (`mentions_explain` includes `"how"` in `router.py`).
+- **`auto`:** post-router returns **`kg_plus_llm`** immediately when `router_suggest_llm` (even with KG hits) — LLM path if provider configured; with **`none`**, `llm_node` returns stub string.
+- **Reliability:** **Weak** if LLM off/misconfigured — user gets stub or failure message, not a curated KG summary of “wiring”.
+
+### “Who calls nonexistent_symbol_xyz123?”
+- **Structural / `callers`**; retrieval likely **0 rows**.
+- **`route_taken`:** `cpu_first` + structural + 0 hits + `use_llm=false` → **`kg_only`**; `cpu_first` + `use_llm=true` → **`kg_plus_llm`**; **`gpu_first`** → **`kg_plus_llm`** regardless.
+- **LLM:** As above.
+- **Reliability:** **Good** for “no false evidence” on empty SQL; **bad UX** on `gpu_first`+configured LLM (paid call for nonsense symbol).
+
+---
+
+# 5. CLI audit
+
+| Question | Answer |
+|----------|--------|
+| **Commands today** | `ingest`, `query`, `chat`; chat: builtins `help`/`settings`/`menu`/`exit`; slash `/mode`, `/llm`, `/stream`, `/help`, `/settings`, `/menu`; Rich adds `/compare`, `/matrix`, `/bench`, `/metrics`, `/history`, `/last`, `/replay` (`main.py`, `cli_rich.py`). |
+| **Typo correction** | **Yes** — `difflib` on builtins and slash verbs/modes (`main.py` `_fuzzy_*`, `_slash_verb_and_rest`). |
+| **Metrics visible** | **`query -v`** and default **`chat`** panels via `_format_agent_response`; Rich chat adds **per-turn metrics table** + optional **`demo_perf` GPU** in snapshot (`cli_rich.metrics_snapshot`). |
+| **Matrix / compare** | **Yes in Rich chat** (`run_compare_modes` loops five modes). **Not** in `query` one-shot. |
+| **History / replay** | **Yes in Rich chat** (`ChatHistory`). **No** disk persistence. |
+| **Missing for a strong demo CLI** | Saved sessions; export compare to CSV/JSON; **`query`** subcommand `--compare`; unified Rich help (today help still often `print`); progress for long `/bench` without blocking. |
+
+---
+
+# 6. Metrics and benchmark audit
+
+| Question | Answer |
+|----------|--------|
+| **Per-query metrics correct?** | **Yes** for wall stages + `cpu_process_time_ms` computed in `synthesiser_node` from `t_start` / `t_after_*` / `t_cpu_start` (`nodes/synthesiser.py`). |
+| **Route mix metrics?** | **Yes** in aggregates: `kg_only_count`, `kg_plus_llm_count`, `fraction_kg_only` (`evaluation/metrics.py`); per-run `route_taken` in benchmark rows (`benchmark_runner.py`). |
+| **Benchmark compares modes?** | **Indirectly** — YAML lists different `mode` per row; **not** automatic same-question sweep (except **`/compare`** in chat). |
+| **Matrix / report view?** | **Rich tables** in chat; **JSON** files via `write_report`; no built-in HTML dashboard for benchmarks. |
+| **Missing for a strong benchmark demo** | Side-by-side same-query table in **`benchmark_runner`** output; statistical stability (warmup runs); cost metrics (tokens); CI job with DB fixture. |
+
+---
+
+# 7. Tests and proof
+
+**Last run:** `python -m pytest tests/unit -q` → **79 passed** (this workspace).
+
+**What exists (examples):**
+- **`test_post_kg_router.py` / `test_post_kg_router_auto.py`:** routing policy tables.
+- **`test_langgraph_router.py`:** intents including `inherits` / `list_symbols`.
+- **`test_kg_retriever_token.py`:** `_extract_token` only (no SQL execution).
+- **`test_embeddings.py`, `test_extractor_registry.py`:** ingest-side pieces.
+- **`test_demo_monitoring.py`:** fold / trace assumptions.
+- **`test_chat_cli.py`, `test_cli_rich_commands.py`:** CLI parsing / compare mock / history.
+- **`test_metrics_aggregate.py`:** benchmark aggregate fields.
+- **`tests/test_api_health.py`**, **`tests/integration/test_metrics_aggregate.py`:** lighter / env-dependent.
+
+**Critical gaps:**
+- No **`run_query` end-to-end** test against Postgres in default **`tests/unit`**.
+- No **`kg_retriever`** integration asserting row shapes from real `kg_edges`.
+- **`llm_node`** only indirectly covered (provider-dependent).
+
+---
+
+# 8. Remaining work list
+
+## Critical
+1. **`gpu_first` / `kg_plus_llm` with empty KG and real LLM** — avoid nonsense calls or add guard + fallback to KG-only answer.  
+   - **Files:** `nodes/post_kg_router.py` and/or `nodes/llm_node.py`  
+   - **Env:** behavior only; optional policy flag.
+
+2. **`llm_provider=none` on `kg_plus_llm` route** — today **`llm_node`** returns a canned string and **synthesiser uses it as the whole answer**, hiding KG rows.  
+   - **Files:** `nodes/llm_node.py`, `nodes/synthesiser.py`  
+   - **Re-ingest:** no.
+
+## High
+3. **CALL / symbol resolution quality** — reduce false `CALLS`, improve FQN alignment.  
+   - **Files:** `nodes/extractors/base.py`, possibly language extractors, `kg_retriever.py`  
+   - **Re-ingest:** yes.
+
+4. **Dedicated “impact / dependency” retrieval** — router patterns exist but SQL is not specialized.  
+   - **Files:** `nodes/router.py`, `nodes/kg_retriever.py`  
+   - **Re-ingest:** maybe (if new edges).
+
+5. **Integration tests for `run_query`** with test DB or dockerized Postgres in CI.  
+   - **Files:** `tests/integration/`  
+   - **Env:** `POSTGRES_DSN`, CI service.
+
+## Medium
+6. **Benchmark “same question × modes” in runner** (not only chat `/compare`).  
+   - **Files:** `evaluation/benchmark_runner.py`, YAML schema optional extension.
+
+7. **Citation / structured answer** for KG+LLM (file:line list separate from prose).  
+   - **Files:** `nodes/synthesiser.py`, `nodes/llm_node.py`
+
+8. **Remove or implement `clarify` in `AgentState`** — avoid misleading type.  
+   - **Files:** `state.py`, docs.
+
+## Nice-to-have
+9. **REST `/compare`** mirroring chat. — `ui/api.py`  
+10. **Streamlit parity** with Rich compare/history. — `ui/streamlit_app.py`  
+11. **HTML / notebook benchmark report.**
+
+---
+
+# 9. Verification commands
+
+Run from repo root with **`PYTHONPATH`** set to the repo (Windows example).
+
+**Ingest**
+```powershell
+Set-Location "e:\AnyhtonLLM\CodeGraphh"
+$env:PYTHONPATH="e:\AnyhtonLLM\CodeGraphh"
+py -3 db/schema.py
+py -3 main.py ingest --project-root "e:\AnyhtonLLM\CodeGraphh" --repo-id local --commit-hash HEAD
+```
+
+**Query**
+```powershell
+py -3 main.py query --repo-id local --commit-hash HEAD --mode cpu_first -v "where is router_node defined"
+py -3 main.py query --repo-id local --commit-hash HEAD --mode auto --json "who calls run_query"
+```
+
+**Chat (Rich vs plain)**
+```powershell
+py -3 main.py chat --repo-id local --commit-hash HEAD --mode cpu_first
+py -3 main.py chat --repo-id local --plain --mode cpu_first
+```
+
+**Benchmark**
+```powershell
+py -3 -m evaluation.benchmark_runner --repo-id local --commit-hash HEAD
+py -3 -m evaluation.benchmark_runner --repo-id local --write-files
+```
+
+**API**
+```powershell
+py -3 -m uvicorn ui.api:app --host 127.0.0.1 --port 8004
+# then GET http://127.0.0.1:8004/health  and POST /query with JSON body
+```
+
+**Monitoring**
+```powershell
+# .env: DEMO_MONITORING_ENABLED=true, DEMO_GPU_IDS=0, etc.
+py -3 main.py query --repo-id local --mode cpu_first -v "where is router_node defined"
+# Check metrics.demo_perf in JSON or verbose panel
+```
+
+**Tests**
+```powershell
+py -3 -m pytest tests/unit -q
+py -3 -m pytest tests/unit tests/test_api_health.py -q
+```
+
+---
+
+# 10. Final verdict
+
+- **Demo-ready?** **Yes for a technical POC demo** of “indexed repo → SQL/vector retrieval → optional LLM → latency numbers,” **provided** Postgres is ingested, embeddings match mode expectations, and you use **`cpu_first`/`auto`** or show **Rich `/compare`** for the narrative. **Not** demo-ready as a **polished product** without talking through LLM/`gpu_first` edge cases.
+- **Architecture-complete but UX-incomplete?** **Closest match:** the **orchestration architecture is complete**; **UX** (Streamlit vs Rich parity, benchmark storytelling) and **graph precision** are still **POC-level**.
+- **Partially implemented?** **Yes in depth, not in breadth** — breadth of surfaces (CLI/API/UI/bench/monitor) is strong; depth of **symbol graph fidelity**, **LLM policy**, and **automated proof** is partial.
+
+**Top 5 missing pieces**
+1. **Real LLM policy when KG is empty or provider is `none`** (avoid misleading “answers”).  
+2. **Higher-fidelity call graph / disambiguation** (core “who calls X” value).  
+3. **Integration / E2E tests** tied to Postgres for retrieval + `run_query`.  
+4. **Benchmark narrative** — same-question cross-mode table in **`benchmark_runner`**, not only chat.  
+5. **Product-level “impact” retrieval** matching router/marketing language.
+
+---
+
+**User**
+
+Now convert the audit into a markdown checklist with 3 sections:
+
+- Done
+- Partial
+- Remaining
+
+For each item include:
+- area
+- files
+- proof/evidence
+- next action
+
+Then give me:
+1. a one-page implementation status summary,
+2. a top-10 remaining tasks list,
+3. the safest order to implement them.
+
+---
+
+**Cursor**
+
+Below is the audit converted into a **markdown checklist** (Done / Partial / Remaining), then your three follow-ups.
+
+---
+
+# Checklist: Done
+
+| Area | Files | Proof / evidence | Next action |
+|------|--------|------------------|-------------|
+| Ingest pipeline (walk, checksums, incremental scope) | `nodes/ingest.py`, `main.py` (ingest subcommand) | `main.py` wires ingest → AST → `kg_writer_node`; ingest discovers files + checksums | Keep ingest smoke in CI when DB available |
+| AST build + language extractors | `nodes/ast_builder.py`, `nodes/extractors/*` | Ingest path calls builder per file; registry tests in `tests/unit/test_extractor_registry.py` | Extend extractors only where product needs accuracy |
+| DB schema (KG + ingest_log + vector hooks) | `db/schema.py` | Tables `kg_nodes`, `kg_edges`, `ingest_log`; optional embedding column/index patterns | Document migration story if schema evolves |
+| Node/edge upsert + scoped purge | `nodes/kg_writer.py`, `db/queries.py` | Writer upserts nodes, replaces edges per file; queries module used from ingest | Monitor skipped edges when FQN unresolved |
+| LangGraph pipeline order | `graph.py` | Nodes: router → retriever → post_kg_router → optional llm → synthesiser; conditional routing after post-KG | Remove or implement unused `clarify` in types |
+| `run_query()` entry + metrics assembly | `main.py`, `nodes/synthesiser.py` | `run_query` invokes compiled graph; synthesiser sets `latency_*`, `cpu_process_time_ms` | None critical |
+| Runtime modes wired (`auto`, `cpu_first`, `gpu_first`, `vector_rag`, `hybrid`) | `nodes/kg_retriever.py`, `nodes/post_kg_router.py` | `_effective_retrieval_mode`; branches for SQL vs vector vs hybrid; post-router reads `mode` | Tune policies only with tests |
+| Router intents (where_defined, callers, inherits, list_symbols, semantic, …) | `nodes/router.py`, `tests/unit/test_langgraph_router.py` | Tests cover `inherits` / `list_symbols` structural flags | Add tests when new intents added |
+| Post-KG routing policy | `nodes/post_kg_router.py`, `tests/unit/test_post_kg_router*.py` | `decide_route_after_kg` + unit tables for auto/explain/semantic | Align docs with any policy change |
+| FastAPI API (`/query`, stream, health, metrics) | `ui/api.py`, `tests/test_api_health.py` | App exposes query + metrics routes; health test exists | Add `/compare` only if product needs it |
+| Streamlit UI calling API | `ui/streamlit_app.py` | App uses httpx against local API (per prior audit) | Parity with Rich chat if required |
+| Benchmark runner + YAML matrix | `evaluation/benchmark_runner.py`, `evaluation/benchmark_queries.yaml` | Runner loads YAML, calls `run_query`, writes optional reports | Add “same Q × modes” in runner if needed |
+| Benchmark aggregation + route mix | `evaluation/metrics.py`, `tests/unit/test_metrics_aggregate.py` | Aggregates include route fractions, CPU percentiles | Optional: p95, tokens |
+| Demo / monitoring fold | `graph.py` (`_with_demo_monitor`), `monitoring/*`, `tools/demo_perf_smoke.py` | Demo trace + fold path; monitoring unit tests | Run smoke with GPU env when demoing GPU |
+| CLI `ingest` / `query` / `chat` | `main.py` | Subcommands documented and implemented | Keep `query -v` / `--json` stable for scripts |
+| Rich chat: compare, bench, history, metrics panel | `cli_rich.py`, `main.py`, `tests/unit/test_cli_rich_commands.py`, `tests/unit/test_chat_cli.py` | `/compare`, `/bench`, `/history`, `/replay`; tests pass | Optional: persist history to disk |
+| Fuzzy slash / builtin typo help | `main.py` | `difflib`-based suggestions for verbs/modes | None |
+| Config (DSN, LLM, embeddings, demo flags) | `config.py` | pydantic-settings load; used across ingest/query | Validate more env combos in tests |
+| Unit test suite (79 tests) | `tests/unit/*` | `pytest tests/unit` → 79 passed (verified in session) | Add DB integration layer |
+
+---
+
+# Checklist: Partial
+
+| Area | Files | Proof / evidence | Next action |
+|------|--------|------------------|-------------|
+| AST / graph fidelity (CALLS, FQN stubs, multi-hop) | `nodes/extractors/base.py`, `nodes/kg_writer.py`, `nodes/kg_retriever.py` | Retriever uses `CALLS` join; writer skips unresolved edges | Improve callee resolution + re-ingest |
+| “Impact / dependency” questions vs retrieval | `nodes/router.py`, `nodes/kg_retriever.py` | Router may still map to generic structural / `where_defined`-style SQL | Add dedicated SQL + intent + tests |
+| `gpu_first` behavior | `nodes/post_kg_router.py` | Always `kg_plus_llm` even with 0 KG hits | Guard: skip LLM or short-circuit to honest “no data” |
+| `llm_provider=none` on `kg_plus_llm` | `nodes/llm_node.py`, `nodes/synthesiser.py` | LLM node returns stub string; synthesiser can surface that instead of KG bullets | Fallback: synthesise from KG only when provider none |
+| Synthesiser “quality” (citations, KG+LLM merge) | `nodes/synthesiser.py` | KG path has intent-aware formatting; LLM path largely raw `llm_response` | Structured citations + merge policy |
+| `auto` + “how does …” → suggest LLM | `nodes/router.py`, `nodes/post_kg_router.py` | `router_suggest_llm` can force LLM path before hit count | Document + test with/without provider |
+| `vector_rag` / `hybrid` real-world quality | `nodes/kg_retriever.py`, `config.py` | Code paths exist; quality depends on embeddings + data | Tune caps, hybrid rel sets, re-embed |
+| Docs vs code | `README.md`, `ARCHITECTURE_AND_RUNBOOK.md` | Architecture broadly matches; some types (e.g. `clarify`) unused | Sweep docs for dead claims |
+| `AgentState.route_taken` includes `clarify` | `state.py`, `graph.py` | TypedDict allows `clarify`; graph never routes to clarify | Remove from type or implement clarify node |
+| Streamlit vs Rich feature parity | `ui/streamlit_app.py`, `cli_rich.py` | Rich has compare/bench/history; Streamlit simpler | Product decision: port or document gap |
+| Integration / E2E proof | `tests/integration/*` | Lighter tests; no default full `run_query`+Postgres in unit suite | Add dockerized or marked integration job |
+
+---
+
+# Checklist: Remaining
+
+| Area | Files | Proof / evidence | Next action |
+|------|--------|------------------|-------------|
+| Policy: no LLM on empty KG for `gpu_first` (or explicit product rule) | `nodes/post_kg_router.py`, optionally `nodes/llm_node.py` | Audit: always `kg_plus_llm` for `gpu_first` | Implement guard + unit tests |
+| Policy: `kg_plus_llm` + `provider none` → KG-first answer | `nodes/llm_node.py`, `nodes/synthesiser.py` | Audit: stub replaces useful KG output | Implement fallback + tests |
+| High-fidelity call graph | extractors + `kg_retriever.py` | Heuristic FQN / approximate CALLS | Design + re-ingest |
+| Dedicated impact/dependency retrieval | `nodes/router.py`, `nodes/kg_retriever.py`, possibly new edge types | No first-class impact SQL in audit | Spec SQL + ingest if new rels |
+| Benchmark: built-in same-question × all modes (non-chat) | `evaluation/benchmark_runner.py`, YAML or CLI flags | Today: `/compare` in Rich; YAML row-per-mode | Add runner mode or generator |
+| REST `/compare` (optional) | `ui/api.py` | Not in API | Add endpoint + tests if needed |
+| Benchmark HTML / notebook report (optional) | new or `evaluation/*` | Metrics JSON only in audit | Add exporter if stakeholder asks |
+| Disk-backed chat history (optional) | `cli_rich.py`, `main.py` | In-memory only | Add opt-in file store |
+| CI: Postgres + `run_query` integration | `tests/integration/`, CI config | Unit tests mock / skip real DB | Add service + marked tests |
+| Schema migration strategy (beyond POC) | `db/schema.py`, ops docs | Init script style | Introduce migrations if multi-version deploy |
+
+---
+
+## 1. One-page implementation status summary
+
+The CodeGraph agent is **largely implemented as an end-to-end system**: ingest writes symbols and edges to Postgres; **`run_query()`** drives a **LangGraph** pipeline (**router → kg_retriever → post_kg_router → optional llm → synthesiser**); **five modes** are wired; **metrics** (including stage latencies and CPU time) and optional **`demo_perf`** monitoring exist; surfaces include **CLI** (`query`/`chat`, with **Rich**-powered **compare**, **bench**, **history**, and **fuzzy** commands), **FastAPI**, **Streamlit**, and a **YAML benchmark runner** with **aggregation** including **route mix**. **79 unit tests** pass in `tests/unit`, giving good coverage of routing, post-KG policy, CLI helpers, metrics aggregation, and parts of monitoring/embeddings.
+
+The product is **weaker where the graph meets the user**: **call-graph accuracy** and **symbol disambiguation** are heuristic; **“impact”** language is not backed by dedicated retrieval. **LLM integration** is technically present but **policy edge cases** hurt demos: **`gpu_first`** can invoke the LLM with **no KG evidence**, and **`llm_provider=none`** on a **`kg_plus_llm`** route can **surface a stub instead of KG-grounded text**. **Proof** is stronger at the unit level than for **full `run_query` + Postgres** in CI. **Documentation** is mostly aligned but **types like `clarify`** and some **Streamlit vs Rich** gaps should be cleaned up or explicitly scoped.
+
+**Bottom line:** **Architecture and operator tooling are in good shape for a technical demo**; **graph precision, LLM policy, and integration tests** are the main gaps before calling it **product-complete**.
+
+---
+
+## 2. Top-10 remaining tasks
+
+1. **`kg_plus_llm` + `LLM_PROVIDER=none` → synthesise from KG** (avoid misleading stub answers).  
+2. **`gpu_first` (and similar) guard when KG hits are zero** — skip or downgrade LLM, honest empty state.  
+3. **Integration tests: `run_query` against real Postgres** (docker or CI service, marked tests).  
+4. **CALL graph / callee resolution improvements** + document re-ingest requirement.  
+5. **Dedicated impact/dependency retrieval** (intent + SQL, possibly new edges).  
+6. **Benchmark runner: same natural-language question across all modes** (not only Rich `/compare`).  
+7. **`clarify` route**: remove from `AgentState` or implement in graph + docs.  
+8. **Synthesiser: structured citations / KG+LLM merge** (separate evidence from prose).  
+9. **Optional API `/compare`** for parity with Rich chat (if API-first demos matter).  
+10. **Schema / migration story** if you ship beyond single-node POC resets.
+
+---
+
+## 3. Safest order to implement them
+
+Order favors **fewer regressions**, **no schema dependency first**, then **data/ingest**, then **nice-to-have surface**.
+
+1. **`kg_plus_llm` + provider `none` → KG-first synthesiser** — pure logic in `llm_node` / `synthesiser`; no DB migration; immediate UX win; low blast radius.  
+2. **`gpu_first` / empty-KG LLM guard** — same layer as post-router or synthesiser; add unit tests in `test_post_kg_router*`; no re-ingest.  
+3. **Remove or implement `clarify` in `state.py` + graph** — small, avoids misleading types; no re-ingest.  
+4. **Integration tests for `run_query` + Postgres** — proves pipeline; does not change prod behavior; needs **env/CI only**.  
+5. **CALL graph / FQN resolution** — **requires re-ingest**; do after tests so you can prove improvements.  
+6. **Impact/dependency retrieval** — may need **new rel types or SQL**; after call graph if it shares resolution; may need **re-ingest** if edges change.  
+7. **Benchmark runner same-Q × modes** — tooling only; optional new YAML convention; no DB change.  
+8. **Synthesiser citations / KG+LLM merge** — builds on (1) and stable metrics; medium change surface.  
+9. **API `/compare`** — thin wrapper over existing `run_query` loop; after (7) if you want one implementation reused.  
+10. **Schema migrations / ops hardening** — only when you commit to **multi-version deployments**; can wait until graph/API stabilize.
+
+This order keeps **behavior fixes and tests** before **graph surgery** and **API surface expansion**, which minimizes chasing regressions across ingest, retrieval, and demos at once.
+
+---
+
+**User**
+
+We need to finish the remaining POC work for CodeGraph Agent and make CPU/GPU utilization visible very clearly in CLI and Streamlit.
+
+Context:
+The project already has:
+- ingest -> AST -> KG writer pipeline
+- LangGraph query pipeline
+- modes: auto, cpu_first, gpu_first, vector_rag, hybrid
+- metrics + demo_perf monitoring
+- CLI chat/query
+- Streamlit UI
+- benchmark runner
+- FastAPI
+- multi-GPU demo monitoring support using DEMO_GPU_IDS
+
+Now implement the remaining demo-critical gaps from the audit and make the performance story obvious.
+
+==================================================
+GOALS
+==================================================
+
+1. Show CPU vs GPU utilization clearly for each query.
+2. Show multi-GPU card breakdown when 2, 4, or more GPUs are configured.
+3. Show compare-modes output for the same natural language question.
+4. Fix the remaining policy edge cases from audit.
+5. Make CLI and Streamlit demo-ready.
+6. Add tests for the remaining critical paths.
+
+==================================================
+REMAINING AUDIT ITEMS TO ADDRESS
+==================================================
+
+A. Policy / routing gaps
+- gpu_first should not produce misleading behavior when KG hits are zero.
+- kg_plus_llm with llm_provider=none should fall back to a grounded KG-only answer instead of a stub.
+- clarify exists in state but is not wired; either implement it or remove it cleanly.
+- If a question is purely structural, CPU-first should remain preferred.
+- If explain-style wording is used, route selection should still be explicit and testable.
+
+B. Graph quality gaps
+- Call graph / callee resolution is still heuristic.
+- FQN resolution and unresolved edges need better handling.
+- Dedicated impact/dependency retrieval is not first-class yet.
+
+C. Benchmark / comparison gaps
+- Benchmark should support same question across all modes.
+- Comparison should show the same query in cpu_first, auto, gpu_first, vector_rag, hybrid.
+- We need a visible mode-vs-metrics matrix.
+
+D. UI gaps
+- Streamlit parity with Rich CLI compare/history/bench is incomplete.
+- Multi-card GPU visibility needs per-card detail, not only aggregate max values.
+- Recent requests/history should include per-card GPU information.
+- Monitoring-off and GPU-unavailable states should have clean fallback text.
+
+E. Test gaps
+- Add integration tests with real Postgres if available.
+- Add tests for route edge cases.
+- Add tests for multi-GPU demo_perf folding.
+- Add tests for compare output and Streamlit/API metrics surfaces.
+
+==================================================
+TASK 1: CLI PERFORMANCE UX
+==================================================
+
+Improve CLI query/chat output so each response clearly shows:
+
+- mode
+- route_taken
+- kg_hits
+- evidence_files_count
+- whether LLM was used
+- latency_e2e_ms
+- latency_router_ms
+- latency_kg_ms
+- latency_llm_ms
+- latency_synth_ms
+- cpu_process_time_ms
+- demo_perf.api_process_cpu_pct_peak
+- demo_perf.api_process_cpu_pct_end
+- demo_perf.gpu_util_pct_during
+- demo_perf.gpu_mem_used_mb_during
+
+Add a compact human-readable performance summary block.
+
+If DEMO_MONITORING_ENABLED is false, print a friendly monitoring-off line.
+If GPU metrics are unavailable, print N/A instead of breaking output.
+
+==================================================
+TASK 2: MULTI-GPU CARD BREAKDOWN
+==================================================
+
+When DEMO_GPU_IDS has multiple GPUs such as 4,5 or 4,5,6,7:
+
+1. Preserve per-GPU values in demo_perf if possible.
+2. Show one row per GPU card in CLI.
+3. Show one row per GPU card in Streamlit.
+4. Show per-card:
+   - gpu_id
+   - gpu_name
+   - util_before
+   - util_during
+   - util_after
+   - mem_mb_before
+   - mem_mb_during
+   - mem_mb_after
+   - peak_util_pct if available
+5. If only one GPU is configured, still use the same table format.
+6. If multiple GPUs are configured but only some are active, show inactive cards as 0 / idle / N/A clearly.
+
+Also add a small interpretation line:
+- which GPU was used most
+- whether the request was effectively CPU-only
+- whether LLM inference caused the GPU spike
+
+==================================================
+TASK 3: STREAMLIT PERFORMANCE UX
+==================================================
+
+Update Streamlit to include:
+
+### A. Single query metrics panel
+Show:
+- answer
+- route/mode summary
+- KPI cards for latency, CPU, GPU
+- GPU card breakdown table
+
+### B. Compare modes panel
+Run the same question across:
+- cpu_first
+- auto
+- gpu_first
+- vector_rag
+- hybrid
+
+Show:
+- comparison table
+- bar chart for e2e latency
+- bar chart for cpu_process_time_ms
+- bar chart for gpu_util_pct_during
+- bar chart for gpu_mem_used_mb_during
+- optional stacked latency chart for kg / llm / synth
+
+### C. Recent requests panel
+Show:
+- timestamp
+- mode
+- route
+- e2e latency
+- CPU time
+- GPU during
+- per-card GPU details
+- KG hits
+
+### D. Monitoring fallback
+If monitoring is off:
+- show “monitoring disabled”
+If no GPU is configured:
+- show “no GPU monitoring configured”
+If no LLM provider is configured:
+- show “LLM not configured”
+
+==================================================
+TASK 4: BENCHMARK / COMPARISON
+==================================================
+
+Add or improve benchmarking so the same natural language question can be run across all modes.
+
+Use the same question across:
+- cpu_first
+- auto
+- gpu_first
+- vector_rag
+- hybrid
+
+Output a matrix with:
+- mode
+- route_taken
+- e2e ms
+- kg ms
+- llm ms
+- cpu process ms
+- gpu util during %
+- gpu mem during MB
+- kg hits
+
+If possible, export JSON or markdown/CSV report for the comparison.
+
+==================================================
+TASK 5: ROUTING / POLICY FIXES
+==================================================
+
+Fix the remaining edge cases:
+
+1. gpu_first + zero KG evidence should not mislead users.
+   - Either downgrade to grounded answer or state no evidence clearly.
+
+2. kg_plus_llm + llm_provider=none should not return a useless stub.
+   - Fall back to KG-grounded synthesis.
+
+3. clarify route:
+   - either implement actual clarification flow,
+   - or remove clarify from the state and docs.
+
+4. Impact/dependency questions:
+   - create a dedicated intent or retrieval path if feasible.
+   - At minimum, make them distinguishable from generic structural queries.
+
+==================================================
+TASK 6: GRAPH QUALITY IMPROVEMENTS
+==================================================
+
+Improve graph fidelity where practical:
+- better caller/callee resolution
+- better FQN matching
+- unresolved edge handling
+- if new graph structure is added, note whether re-ingest is required
+
+If a full fix is too large, make the current heuristic explicit in code comments and docs.
+
+==================================================
+TASK 7: TESTS
+==================================================
+
+Add tests for:
+- cpu_first routing
+- auto routing
+- gpu_first behavior on zero KG hits
+- kg_plus_llm fallback when LLM provider is none
+- multi-GPU demo_perf folding
+- CLI compare output
+- Streamlit metrics payload parsing
+- integration test against Postgres if service is available
+- clarify route behavior if kept
+
+==================================================
+CONSTRAINTS
+==================================================
+
+- Do not break current CLI/API behavior.
+- Reuse existing metrics and demo_perf contracts where possible.
+- Prefer minimal invasive changes.
+- Keep demo output concise and screenshot-friendly.
+- Use clean fallbacks when monitoring or GPU is unavailable.
+- If anything requires re-ingest, call it out explicitly.
+- If anything requires schema change, call it out explicitly.
+- If anything is only POC-grade and not production-grade, document that clearly.
+
+==================================================
+DELIVERABLES
+==================================================
+
+Return:
+1. files changed
+2. what is implemented
+3. what is still partial
+4. any re-ingest or schema changes needed
+5. sample CLI output for 1 GPU, 2 GPUs, and 4 GPUs
+6. sample Streamlit layout
+7. benchmark output example
+8. test summary
+9. any remaining risks or follow-up work
+
+---
+
+**Cursor**
+
+Exploring the codebase to implement demo-critical gaps, multi-GPU visibility, Streamlit parity, benchmark matrix, routing fixes, and tests.
+
+
+
+Implementing: adding `monitoring/fold.py` per-GPU logic and `monitoring/perf_display.py`; updating dependent files.
+
+
+
+Implementing core changes: extending `fold.py` and adding `perf_display.py`.
+
+
+
+Here is the delivery summary you asked for.
+
+---
+
+## 1. Files changed
+
+| Area | Files |
+|------|--------|
+| Policy / routing | `nodes/post_kg_router.py`, `nodes/llm_node.py`, `nodes/router.py`, `nodes/kg_retriever.py`, `state.py`, `main.py` (`/llm` help text) |
+| Synthesis | `nodes/synthesiser.py` |
+| `demo_perf` + per-GPU | `monitoring/fold.py` |
+| CLI / shared formatting | `monitoring/perf_display.py` **(new)**, `main.py`, `cli_rich.py` |
+| Benchmark / matrix | `evaluation/benchmark_runner.py` |
+| Ingest comment | `nodes/kg_writer.py` |
+| Streamlit | `ui/streamlit_app.py` |
+| Tests | `tests/unit/test_post_kg_router.py`, `tests/unit/test_demo_monitoring.py`, `tests/unit/test_langgraph_router.py`, `tests/unit/test_perf_display.py`, `tests/unit/test_benchmark_mode_matrix.py`, `tests/integration/test_postgres_run_query_optional.py` **(new)** |
+
+---
+
+## 2. What is implemented
+
+- **CPU vs GPU visibility:** `format_performance_summary_block()` in `monitoring/perf_display.py` prints mode, route, KG hits, evidence file count, LLM configured/used, all stage latencies, CPU process time, API CPU % peak/end, aggregate GPU before/during/after + mem during, plus a **per-GPU table** from `demo_perf["gpu_cards"]` and `performance_interpretation` from `monitoring/fold.py`.
+- **Multi-GPU:** `fold_trace_to_demo_perf` builds `gpu_cards` for every ID in `DEMO_GPU_IDS` (before/during/after util and mem, peak = max during samples, `card_status`: ok / idle / no_sample / unavailable).
+- **Same-question compare:** `evaluation/benchmark_runner.run_question_mode_matrix` + `format_mode_matrix_tsv` + CLI `main.py query --matrix`; Rich `/compare` unchanged (still 5 modes) but uses `compare_row_from_out` / extra columns.
+- **Policies:** `gpu_first` + **0 KG hits** → **`kg_only`** (no LLM hop). `llm_provider=none` → **empty** `llm_response` + `llm_skipped_no_provider` → **KG synthesis**. **`clarify`** removed from `state.AgentState`. **Impact/dependency** → intent **`dependencies`**, structural, same **CALLS** path as callers in `kg_retriever.py`.
+- **CLI:** `-v` / chat verbose path prepends the performance block via `_format_agent_response`; **`query --perf`** prints the block after the answer; **`query --matrix`** prints TSV; Rich chat prints an extra **Performance** panel when metrics are on.
+- **Streamlit:** **5-mode** compare (same `use_llm` for all), summary table + **bar charts** (e2e, CPU, GPU util, GPU mem, stacked KG/LLM/synth), **tabs** per mode with **per-GPU** table + interpretation, recent requests **`per_gpu`** summary column, sidebar captions for LLM/GPU env on API host, last-run expander shows **gpu_cards** + interpretation.
+- **Benchmark YAML runs:** rows now include **`gpu_util_pct_during`** / **`gpu_mem_used_mb_during`** from `demo_perf`.
+- **Tests:** **87 passed** in `tests/unit` (includes new perf, matrix, router, post_kg, fold assertions). Optional Postgres test under `tests/integration/` (skipped unless `CODEGRAPH_INTEGRATION_POSTGRES=1`).
+
+---
+
+## 3. What is still partial
+
+- **Call graph / FQN quality:** still heuristic; only **documented** in `kg_writer.py` (skipped edges when FQNs don’t resolve). **Re-ingest** helps after extractor improvements, not automatic.
+- **“Impact” semantics:** `dependencies` reuses **callers** SQL (POC: “who is affected” ≈ callers); no new edge types.
+- **Streamlit history:** `per_gpu` is a **short string** from cards, not a nested table per row (full `demo_perf` still in stored record if API returns it).
+- **Full `pytest tests`:** fails on a **pre-existing duplicate** test module name (`tests/unit/test_metrics_aggregate.py` vs `tests/integration/test_metrics_aggregate.py`); `tests/unit` alone is clean.
+
+---
+
+## 4. Re-ingest / schema
+
+- **No schema migration.**  
+- **Re-ingest:** only if you change extractors/resolution later for better CALLS/FQN—not required for this change set.
+
+---
+
+## 5. Sample CLI output (illustrative)
+
+**1 GPU** (`DEMO_GPU_IDS=0`, monitoring on):
+
+```text
+=== Performance (POC sampled) ===
+Mode: cpu_first  |  Route: kg_only  |  LLM configured: no  |  LLM used (wall): no
+KG hits: 3  |  Evidence files: 2
+Latencies ms — e2e=12.4  router=0.2  kg=4.1  llm=0.0  synth=0.3  cpu_process=8.0
+API CPU % (sampled) — peak=45.0  end=12.0
+GPU aggregate (max across monitored cards) — before=2.0  during=3.0  after=2.0  | mem MB during=1200.0
+Per-GPU cards (DEMO_GPU_IDS order):
+  gpu_id | name             | util% before | during | after | peak | mem MB ...
+       0 | NVIDIA GeForce.. |   2.0 |   3.0 |   2.0 |   3.0 | ...
+  → KG-only route; monitored GPUs stayed near idle ...
+```
+
+**2 GPUs** (`DEMO_GPU_IDS=0,1`): two data rows under **Per-GPU cards**; aggregate line still “max across monitored cards”.
+
+**4 GPUs** (`DEMO_GPU_IDS=4,5,6,7`): four rows; idle cards show **~0%** / **`idle`** / **`no_sample`** depending on NVML vs missing samples.
+
+**Monitoring off:** first lines include  
+`Monitoring: off (set DEMO_MONITORING_ENABLED=true ...)` and **no** GPU table (or placeholder cards with `no_trace` when trace empty).
+
+**`query --matrix`** (TSV header + 5 lines):
+
+```text
+mode	route_taken	kg_hits	latency_e2e_ms	...
+cpu_first	kg_only	3	...
+auto	kg_only	3	...
+gpu_first	kg_only	0	...
+...
+```
+
+---
+
+## 6. Sample Streamlit layout (behavioral)
+
+1. Sidebar: API URL, repo, mode, **use LLM**, captions for **API-side** `LLM_PROVIDER` / `DEMO_MONITORING` / `DEMO_GPU_IDS`.  
+2. **Run single mode** → answer, KG hits note, **KPI metrics**, expander with **per-GPU table** + JSON.  
+3. **Run all 5 modes comparison** → summary **dataframe**, **two columns of bar charts** (e2e + CPU | GPU util + GPU mem), **stacked** KG/LLM/synth chart, **tabs** (one per mode) with answer + **gpu_cards** + caption.  
+4. **Recent requests** table includes **`per_gpu`** summary string.
+
+---
+
+## 7. Benchmark output example
+
+YAML benchmark JSON rows now include GPU fields; mode matrix from CLI:
+
+```bash
+python main.py query --matrix "where is router_node defined" --repo-id local
+python -m evaluation.benchmark_runner --matrix "where is router_node defined" --matrix-export
+```
+
+Writes `evaluation/mode_matrix.json` and `evaluation/mode_matrix.md` when `--matrix-export` is used.
+
+---
+
+## 8. Test summary
+
+- **`python -m pytest tests/unit -q` → 87 passed.**  
+- **Integration:** `tests/integration/test_postgres_run_query_optional.py` — **skipped** unless `CODEGRAPH_INTEGRATION_POSTGRES=1` (+ working DSN).  
+- **`pytest tests`:** still hits **duplicate `test_metrics_aggregate`** collection error (existing repo issue).
+
+---
+
+## 9. Risks / follow-up
+
+- **GPU interpretation** remains **POC / sampled** (documented in disclaimers + `performance_interpretation`).  
+- **`st.bar_chart` + pandas** in Streamlit: if pandas is missing in some envs, charts fall back to caption (try/except).  
+- **Rename** duplicate `test_metrics_aggregate.py` files so `pytest tests` is green.  
+- **Disk history / REST `/compare`:** not in this pass (still Rich + `query --matrix` + Streamlit 5-mode).
+
+---
+
+### Quick verification commands
+
+```powershell
+Set-Location e:\AnyhtonLLM\CodeGraphh
+$env:PYTHONPATH="e:\AnyhtonLLM\CodeGraphh"
+python -m pytest tests/unit -q
+python main.py query --repo-id local --commit-hash HEAD --mode cpu_first -v "where is router_node defined"
+python main.py query --repo-id local --perf "where is router_node defined"
+python main.py query --repo-id local --matrix "where is router_node defined"
+python -m evaluation.benchmark_runner --matrix "where is router_node defined" --matrix-export
+streamlit run ui/streamlit_app.py
+```
+
+---
+
+**User**
+
+# Complete Implementation Prompt for CodeGraph Agent POC
+
+```md
+Complete the remaining POC work for CodeGraph Agent to make it fully demo-ready with clear CPU vs GPU utilization visibility across CLI, Streamlit, and benchmarks.
+
+## CONTEXT (what already exists)
+- Ingest pipeline (Tree-sitter → PostgreSQL kg_nodes/kg_edges)
+- LangGraph pipeline: router → kg_retriever → post_kg_router → llm/synthesiser
+- 5 modes: auto, cpu_first, gpu_first, vector_rag, hybrid
+- Metrics: latency_*, cpu_process_time_ms, demo_perf monitoring
+- CLI: query/chat with Rich compare/bench/history
+- FastAPI: /query, /metrics/*
+- Streamlit UI calling API
+- Benchmark runner with YAML matrix
+- Multi-GPU support via DEMO_GPU_IDS
+
+## CRITICAL REMAINING ITEMS FROM AUDIT + POC GOALS
+
+### 1. ROUTING/POLICY FIXES (Critical for demo trust)
+```
+CRITICAL:
+[ ] gpu_first + zero KG hits → don't call LLM blindly, show "no evidence found"
+[ ] kg_plus_llm + llm_provider=none → KG-grounded answer, not stub
+[ ] clarify route: implement OR remove from AgentState/docs
+[ ] impact/dependency questions get dedicated retrieval path
+```
+
+### 2. CLI PERFORMANCE SUMMARY (Must-have for demos)
+Every query/chat turn shows this exact block:
+```
+--- ROUTE ---
+mode=cpu_first | route=kg_only | kg_hits=8 | files=3 | llm=no
+
+--- LATENCY ---
+e2e=312ms | router=9ms | kg=241ms | llm=0ms | synth=62ms
+
+--- CPU ---
+process_time=128ms | api_cpu_peak=21% | api_cpu_end=4%
+
+--- GPU CARDS ---
+ID  Name           Util→During  Mem→During  Peak
+4   NVIDIA A100    2%→0%        120→0MB     6%
+5   NVIDIA A100    68%→0%       5900→0MB    81%
+
+--- SUMMARY ---
+CPU-first: zero GPU usage, 312ms total. Perfect for structural queries.
+```
+
+### 3. CLI COMPARE MODE (POC centerpiece)
+`python main.py compare "who calls run_query?"` runs same question across all 5 modes:
+
+```
+Question: "who calls run_query?"
+
+MODE       | ROUTE       | E2E    | KG   | LLM   | CPU    | GPU→DURING | GPU→MEM | KG HITS
+cpu_first  | kg_only     | 312ms  | 241  | 0     | 128ms  | 2%/68%     | 0/5900  | 8
+auto       | kg_only     | 328ms  | 251  | 0     | 131ms  | 2%/68%     | 0/5900  | 8
+gpu_first  | kg_plus_llm | 14s    | 233  | 14s   | 188ms  | 74%/74%    | 6144    | 8
+vector_rag | kg_only     | 450ms  | 380  | 0     | 145ms  | 2%/68%     | 0/5900  | 6
+hybrid     | kg_only     | 520ms  | 440  | 0     | 171ms  | 2%/68%     | 0/5900  | 12
+
+WINNER: cpu_first = fastest + zero GPU cost for structural queries
+```
+
+### 4. STREAMLIT POC LAYOUT (3 screens)
+```
+SCREEN 1: Single Query
+├── Answer
+├── Route: mode=cpu_first → kg_only (8 hits, 3 files)
+├── Latency cards: E2E 312ms | KG 241ms | LLM 0ms
+├── CPU cards: 128ms process | 21% peak
+├── GPU Cards table (per-card util/mem)
+└── "CPU-first avoided GPU entirely"
+
+SCREEN 2: Compare Modes [button runs all 5 modes]
+├── Comparison table (copy of CLI above)
+├── Bar charts: E2E latency, CPU time, GPU util during
+├── Stacked latency: KG+LLM+synth by mode
+└── Recommendation text
+
+SCREEN 3: Recent Requests
+| Time | Mode | Route | E2E | CPU | GPU→During | KG Hits |
+```
+
+### 5. MULTI-GPU PER-CARD VISIBILITY
+Supports `DEMO_GPU_IDS=4,5` or `4,5,6,7`:
+```
+GPU BREAKDOWN (DEMO_GPU_IDS=4,5):
+ID  Util→During→After  Mem→During→After  Peak  Status
+4   2%→0%→1%         120→0→120MB       6%    idle
+5   68%→0%→2%        5900→0→120MB      81%   LLM inference
+```
+
+### 6. BENCHMARK SAME-QUESTION SUPPORT
+`python -m evaluation.benchmark_runner --same-question "who calls run_query?"`
+Generates mode matrix + JSON/CSV export automatically.
+
+### 7. CLEAN FALLBACKS
+```
+Monitoring OFF → "Enable DEMO_MONITORING_ENABLED=true for GPU/CPU details"
+No LLM → "LLM not configured, using KG-only answers"
+No GPU IDs → "No GPU monitoring configured (set DEMO_GPU_IDS)"
+Zero KG hits → "No matching code found in KG"
+```
+
+## IMPLEMENTATION TASKS (priority order)
+
+### TASK 1: ROUTING FIXES (15min)
+**Files:** `nodes/post_kg_router.py`, `nodes/llm_node.py`, `nodes/synthesiser.py`
+```
+1. gpu_first + kg_hits=0 → route=kg_only + "No KG evidence found"
+2. kg_plus_llm + llm_provider=none → use KG evidence in synthesiser
+3. Remove clarify from AgentState or add stub node
+4. Add impact/dependency intent → dedicated SQL
+```
+
+### TASK 2: CLI PERFORMANCE SUMMARY (20min)
+**Files:** `main.py` (`_format_agent_response`)
+Add the exact 5-block format above after every answer.
+
+### TASK 3: CLI COMPARE COMMAND (25min)
+**Files:** `main.py` (`compare` subcommand)
+```
+python main.py compare "who calls run_query?" --repo-id local
+→ runs 5 modes → prints table → prints winner summary
+```
+
+### TASK 4: MULTI-GPU TABLES (20min)
+**Files:** `monitoring/fold.py`, `main.py`
+Preserve per-card data in `demo_perf.gpu_cards` array → render tables.
+
+### TASK 5: STREAMLIT POC UI (45min)
+**Files:** `ui/streamlit_app.py`
+3 screens exactly as shown above using st.metric, st.table, st.bar_chart.
+
+### TASK 6: BENCHMARK SAME-QUESTION (15min)
+**Files:** `evaluation/benchmark_runner.py`
+Add `--same-question` flag → auto-generates 5-row YAML matrix.
+
+### TASK 7: TESTS (20min)
+```
+tests/unit/test_post_kg_router_edge_cases.py
+tests/unit/test_synthesiser_fallbacks.py
+tests/unit/test_cli_compare.py
+tests/integration/test_run_query_postgres.py
+```
+
+## CONSTRAINTS
+```
+✅ Reuse existing run_query(), metrics, demo_perf
+✅ Minimal invasive changes to current behavior  
+✅ Screenshot-friendly output (tables, short summaries)
+✅ Clean fallbacks for all missing config
+✅ No breaking changes to CLI/API contracts
+❌ No new telemetry collection (use existing fields)
+❌ No schema changes or re-ingest requirements
+❌ No complex new UIs (3 screens maximum)
+```
+
+## DELIVERABLES (exactly)
+```
+1. [ ] Files changed list
+2. [ ] Sample CLI query -v output (1 GPU, 2 GPUs, 4 GPUs)
+3. [ ] Sample CLI compare output (table + winner)
+4. [ ] Streamlit screenshots or code snippets (3 screens)
+5. [ ] Benchmark same-question command + sample output
+6. [ ] Test results summary
+7. [ ] .env settings needed for full demo
+8. [ ] Any remaining post-implementation gaps
+9. [ ] Exact 5-step demo script for stakeholders
+```
+
+## DEMO SCRIPT TO VALIDATE (run this after implementation)
+```bash
+# 1. Ingest
+python main.py ingest --project-root . --repo-id demo
+
+# 2. Single query CPU-first
+python main.py query --mode cpu_first -v "who calls run_query?"
+
+# 3. Compare all modes  
+python main.py compare "who calls run_query?"
+
+# 4. GPU-heavy explanation
+python main.py query --mode gpu_first --use-llm -v "explain LangGraph flow"
+
+# 5. Benchmark same question
+python -m evaluation.benchmark_runner --same-question "who calls run_query?"
+
+# 6. Streamlit (http://localhost:8501)
+streamlit run ui/streamlit_app.py
+```
+
+**PRIORITY: Tasks 1-3 first (routing + CLI), then 4-5 (multi-GPU + Streamlit), then 6-7 (benchmark + tests).**
+
+Implement now. Return deliverables in exact order above.
+```
+
+***
+
+# Updated Audit Prompt (run AFTER above implementation)
+
+```md
+## POST-POC IMPLEMENTATION AUDIT
+
+Now that the performance visibility work is complete, audit the CodeGraph Agent project.
+
+**Verify against these exact demo requirements:**
+
+### PERFORMANCE VISIBILITY (Must pass)
+```
+[ ] CLI query -v shows 5-block format: Route+Latency+CPU+GPU Cards+Summary
+[ ] CLI compare runs same question × 5 modes → table + winner summary  
+[ ] Multi-GPU tables show per-card util/mem for DEMO_GPU_IDS=4,5 and 4,5,6,7
+[ ] Streamlit has 3 screens: Single Query + Compare Modes + Recent Requests
+[ ] Benchmark supports --same-question across all modes
+[ ] Fallbacks work: monitoring off, no LLM, no GPUs, zero KG hits
+```
+
+### ROUTING POLICY (Must pass)
+```
+[ ] gpu_first + zero KG → honest "no evidence" not LLM hallucination
+[ ] kg_plus_llm + no LLM provider → KG-grounded answer not stub
+[ ] clarify route cleaned up (removed OR implemented)
+[ ] impact/dependency questions have dedicated handling
+```
+
+### FILES TO CHECK
+```
+main.py (CLI compare, _format_agent_response)
+ui/streamlit_app.py (3 screens)
+monitoring/fold.py (multi-GPU demo_perf)
+nodes/post_kg_router.py (edge case policies)
+nodes/synthesiser.py (LLM fallback)
+evaluation/benchmark_runner.py (--same-question)
+```
+
+### OUTPUT FORMAT
+```
+# EXECUTIVE SUMMARY
+✅ 8/8 performance features complete
+✅ 4/4 routing policies fixed  
+❌ 0 gaps remaining
+
+# CLI SAMPLES (copy-paste exact output)
+$ python main.py query -v "..."
+$ python main.py compare "..."
+
+# STREAMLIT VERIFICATION
+✅ Single query metrics ✓ Compare table ✓ Recent requests ✓
+
+# TEST RESULTS
+pytest tests/unit -v → 95/95 passed
+pytest tests/integration → 8/8 passed
+
+# DEMO COMMANDS (5 steps)
+1. ingest → query → compare → streamlit → benchmark
+
+# STILL MISSING (if any)
+1. [description] [files] [est time]
+```
+
+**Run these exact commands and paste output:**
+
+```bash
+python main.py query --mode cpu_first -v "who calls run_query?"
+python main.py compare "who calls run_query?"  
+pytest tests/unit -q
+```
+
+**Final verdict:** Demo-ready? Production-ready? What single next step?
+```
+
+***
+
+This gives you **one prompt to finish everything** + **one audit prompt to verify completion**. Copy-paste either into Cursor and you're done.
+
+---
+
+**Cursor**
+
+Implementing the requested CLI format, `compare` subcommand, benchmark `--same-question`, Streamlit three-screen layout, synthesiser zero-KG message, and new tests.
+
+
+
+Implementing the five-block CLI format, `compare` subcommand, benchmark `--same-question` + CSV export, synthesiser zero-KG message, Streamlit three-tab layout, integration test rename, and new unit tests.
+
+
+
+Implementation is done. Deliverables below follow your **exact order (1–9)**.
+
+---
+
+## 1. Files changed list
+
+| Path | Change |
+|------|--------|
+| `monitoring/perf_display.py` | Added `format_demo_five_block`, `format_cli_compare_table`, `compare_winner_summary`, `_gpu_slash_from_cards`; kept `format_performance_summary_block` (unused, harmless). |
+| `main.py` | `compare` subcommand; `_format_agent_response` uses five-block + slim `--- Metrics (raw) ---`; help text; `query --perf` uses five-block. |
+| `cli_rich.py` | Rich panel uses `format_demo_five_block`. |
+| `evaluation/benchmark_runner.py` | `run_same_question_export`, CSV in `write_mode_matrix_reports`, `--same-question`, `--no-export`. |
+| `nodes/synthesiser.py` | `gpu_first` + no KG + `kg_only`: explicit “no matching code” message. |
+| `ui/streamlit_app.py` | `_api_payload_to_out_dict`, `_compare_session_to_matrix_rows`; **3 tabs** (Single / Compare / Recent); five-block `st.code`; compare table + winner in tab 2. |
+| `tests/integration/test_metrics_aggregate_integration.py` | **Renamed** from `test_metrics_aggregate.py` (fixes duplicate module with `tests/unit`). |
+| `tests/integration/test_run_query_postgres.py` | **Renamed** from `test_postgres_run_query_optional.py`. |
+| `tests/unit/test_perf_display.py` | Asserts on `format_demo_five_block`. |
+| `tests/unit/test_post_kg_router_edge_cases.py` | **New** |
+| `tests/unit/test_synthesiser_fallbacks.py` | **New** |
+| `tests/unit/test_cli_compare.py` | **New** |
+| *Deleted* | `tests/integration/test_metrics_aggregate.py`, `tests/integration/test_postgres_run_query_optional.py` |
+
+*(Earlier POC pieces — `post_kg_router`, `llm_node`, `fold.py` `gpu_cards`, etc. — remain as before.)*
+
+---
+
+## 2. Sample CLI `query -v` output (1 / 2 / 4 GPUs)
+
+**Shape is identical**; only `--- GPU CARDS ---` rows and `DEMO_GPU_IDS` line change.
+
+**1 GPU** (`DEMO_GPU_IDS=0`):
+
+```text
+--- Answer ---
+...
+
+--- ROUTE ---
+mode=cpu_first | route=kg_only | kg_hits=8 | files=3 | llm=no
+...
+
+--- LATENCY ---
+e2e=312ms | router=9ms | kg=241ms | llm=0ms | synth=62ms
+
+--- CPU ---
+process_time=128ms | api_cpu_peak=21.0% | api_cpu_end=4.0%
+
+--- GPU CARDS ---
+GPU BREAKDOWN (DEMO_GPU_IDS=0):
+ID   Name               Util(before→during→after)    MemMB(before→during→after)            Peak     Status
+0    NVIDIA GeForce …   2%→3%→2%                     120→121→120                          3%       ok
+
+--- SUMMARY ---
+...
+```
+
+**2 GPUs** (`DEMO_GPU_IDS=4,5`): header `DEMO_GPU_IDS=4,5` + **two** data rows (per-card util `before→during→after`, mem chain, peak, status).
+
+**4 GPUs** (`DEMO_GPU_IDS=4,5,6,7`): **four** rows; idle / `no_sample` cards still listed.
+
+*(Exact numbers depend on NVML/polls and load.)*
+
+---
+
+## 3. Sample CLI `compare` output (table + winner)
+
+Real run from this workspace:
+
+```text
+Question: "who calls run_query?"
+
+MODE         ROUTE          E2E      KG       LLM      CPU      GPU%Dur      GPUmem       HITS  
+----------------------------------------------------------------------------------------------------------------------------------
+cpu_first    kg_only        1474ms   442ms    0ms      156ms    33%          94           0     
+auto         kg_only        1422ms   481ms    0ms      156ms    29%          84           0     
+gpu_first    kg_only        1185ms   389ms    0ms      141ms    28%          146          0     
+vector_rag   kg_only        1365ms   475ms    0ms      141ms    31%          146          0     
+hybrid       kg_only        1018ms   323ms    0ms      156ms    32%          93           0     
+
+WINNER: hybrid = fastest e2e (~1018ms) with route=kg_only. For structural queries, cpu_first/auto often avoid LLM cost; gpu_first is for LLM-heavy demos.
+```
+
+Command:
+
+`python main.py compare "who calls run_query?" --repo-id local`
+
+---
+
+## 4. Streamlit — 3 screens (code / layout)
+
+**Tabs** (not separate URLs):
+
+1. **Screen 1: Single query** — last answer, route caption, telemetry table, **five-block** `st.code(...)`, raw JSON expanders.  
+2. **Screen 2: Compare modes** — `format_cli_compare_table` + `compare_winner_summary` + existing charts + per-mode tabs.  
+3. **Screen 3: Recent requests** — `_render_recent_requests_block` only.
+
+Entry: `streamlit run ui/streamlit_app.py` — no screenshots in-repo; layout is `st.tabs([...])` in `ui/streamlit_app.py` after the question + run buttons.
+
+---
+
+## 5. Benchmark same-question + sample output
+
+```bash
+python -m evaluation.benchmark_runner --same-question "who calls run_query?" --repo-id local
+```
+
+Prints **TSV** and writes (unless `--no-export`):
+
+- `evaluation/same_question_matrix.json`
+- `evaluation/same_question_matrix.md`
+- `evaluation/same_question_matrix.csv`
+
+`--matrix` / `--matrix-export` still work; `--same-question` is the alias with default file export.
+
+---
+
+## 6. Test results summary
+
+```text
+95 passed, 1 skipped in ~1.1s
+```
+
+- `pytest tests/unit tests/integration -q`  
+- Skipped: optional Postgres integration (`CODEGRAPH_INTEGRATION_POSTGRES` not set).
+
+---
+
+## 7. `.env` settings for a full demo
+
+```env
+POSTGRES_DSN=postgresql://user:pass@localhost:5432/codegraph
+
+DEMO_MONITORING_ENABLED=true
+DEMO_GPU_IDS=0
+# or multi-card:
+# DEMO_GPU_IDS=4,5,6,7
+DEMO_MONITOR_POLL_INTERVAL_SEC=0.5
+
+LLM_PROVIDER=none
+# or: ollama / openai_compatible / local_oss + matching URLs/keys
+
+CODEGRAPH_UI_API_BASE=http://127.0.0.1:8004
+CODEGRAPH_REPO_ID=demo
+CODEGRAPH_COMMIT_HASH=HEAD
+```
+
+Streamlit five-block **LLM/monitoring flags** use **`get_settings()` on the Streamlit host** (caption warns it may differ from the API).
+
+---
+
+## 8. Remaining gaps (post-implementation)
+
+| Gap | Notes |
+|-----|--------|
+| **WINNER heuristic** | Purely **lowest e2e**, then `kg_only`, then lower aggregate GPU — not “always cpu_first for structural”. |
+| **Streamlit vs API env** | Monitoring/LLM lines in tab 1 follow **local** `get_settings()`, not the API process. |
+| **`format_performance_summary_block`** | Still in `perf_display.py` but **unused** (could delete later). |
+| **Dedicated impact SQL** | `dependencies` still uses **callers/CALLS** path (POC). |
+
+---
+
+## 9. Exact 5-step demo script for stakeholders
+
+```bash
+# 0. Env: POSTGRES_DSN, DEMO_MONITORING_ENABLED, DEMO_GPU_IDS, (optional) LLM_PROVIDER
+
+# 1. Ingest
+python main.py ingest --project-root . --repo-id demo --commit-hash HEAD
+
+# 2. Single query (five-block + KG in -v)
+python main.py query --repo-id demo --commit-hash HEAD --mode cpu_first -v "who calls run_query?"
+
+# 3. Compare all modes (table + WINNER)
+python main.py compare "who calls run_query?" --repo-id demo --commit-hash HEAD
+
+# 4. GPU / LLM-heavy path (needs LLM configured + hits if you want kg_plus_llm)
+python main.py query --repo-id demo --mode gpu_first --use-llm -v "explain LangGraph flow"
+
+# 5. Benchmark same question (+ files under evaluation/)
+python -m evaluation.benchmark_runner --same-question "who calls run_query?" --repo-id demo --commit-hash HEAD
+
+# 6. Streamlit (optional)
+streamlit run ui/streamlit_app.py
+```
+
+---
+
+### Commands you asked to run
+
+- `python main.py compare "who calls run_query?"` — **succeeded** (output above).  
+- `pytest tests/unit tests/integration -q` — **95 passed, 1 skipped**.  
+- `python main.py query --mode cpu_first -v "who calls run_query?"` — same as your step 2; run locally when DB + ingest match `repo_id` / `commit_hash`.
+
+**Verdict:** **Demo-ready** for CPU/GPU story + compare + Streamlit tabs + benchmark export; **not production-ready** (sampling, winner heuristic, CALLS fidelity). **Single next step:** tune **WINNER** for structural queries (e.g. prefer `cpu_first` when `router_intent` is callers and all routes are `kg_only`) in `monitoring/perf_display.py::compare_winner_summary`.
+
+---
+
+**User**
+
+Run and test 
+
+---
+
+**Cursor**
+
+Here’s what ran:
+
+**Command:** `python -m pytest tests/unit tests/integration -v --tb=short`  
+(with `PYTHONPATH=e:\AnyhtonLLM\CodeGraphh`)
+
+**Result:** **95 passed**, **1 skipped** in ~0.9s.
+
+- **Skipped:** `tests/integration/test_run_query_postgres.py::test_run_query_hits_db_smoke` — only runs when `CODEGRAPH_INTEGRATION_POSTGRES=1` (and a real DSN) is set.
+
+Everything else in `tests/unit` and `tests/integration` is green.
+
+---
+
+**User**
+
+why is kg gives 0 result for this 
+PS E:\AnyhtonLLM\CodeGraphh> python main.py compare "who calls run_query?" --repo-id local
+
+
+---
+
+**Cursor**
+
+Tracing how that query is parsed and which SQL runs so we can give a precise answer.
+
+
+
+Here’s why you can see **0 KG hits** for `who calls run_query?` even though the pipeline is doing the right thing.
+
+## What the code actually does
+
+1. **Router** treats that string as **`callers`** (`"who calls" in query`).
+2. **`kg_retriever`** pulls the token **`run_query`** from the phrase (see `_TOKEN_PREFIX` with `who\s+calls` in `nodes/kg_retriever.py`).
+3. It runs **SQL over `kg_edges` + `kg_nodes`**: `rel_type = 'CALLS'`, and the **callee** side (`d`) must match `run_query` by **name / FQN** (with `LIKE` fallback), scoped by:
+
+   `e.repo_id = %s AND e.commit_hash = %s`
+
+So **0 hits** means: for that **`repo_id` + `commit_hash`**, Postgres returned **no matching `CALLS` rows** (or no matching callee node), not that the question was mis-parsed.
+
+## Most common causes
+
+### 1. **`repo_id` / `commit_hash` don’t match ingest** (very common)
+
+Queries use whatever you pass (here `--repo-id local`, default **`commit_hash=HEAD`** from `run_query` / `compare`).
+
+Rows in `kg_nodes` / `kg_edges` are stored with the **`commit_hash` you used at ingest** (often the literal string `"HEAD"` if you ran  
+`main.py ingest ... --commit-hash HEAD`).
+
+If you ingested with **another** `--commit-hash` (full git SHA, `main`, etc.) but query with **`HEAD`**, or used **`repo_id=demo`** at ingest and **`local`** at query, the SQL filter returns **nothing** → **0 hits**.
+
+### 2. **Nothing ingested for that scope**
+
+No ingest, wrong DB, or empty project → no nodes/edges.
+
+### 3. **Graph has `run_query` but no `CALLS` into it**
+
+Callers mode only returns **`CALLS`** edges. If Tree-sitter / extractors didn’t create a **`CALLS`** edge whose **callee** resolves to something matching `run_query`, you still get **0 rows** even when `run_query` exists as a **definition** node.
+
+So: **“where is run_query defined”** can work (different query / `where_defined`), while **“who calls run_query”** stays empty if the **call graph** is thin or missing for that symbol.
+
+## What to do next
+
+1. **Align ingest and query** (same `repo_id` and same `commit_hash` string as in the DB):
+
+   ```powershell
+   python main.py ingest --project-root "E:\AnyhtonLLM\CodeGraphh" --repo-id local --commit-hash HEAD
+   python main.py compare "who calls run_query?" --repo-id local --commit-hash HEAD
+   ```
+
+2. **Confirm data in Postgres** for that scope, e.g.:
+
+   - Any nodes for `run_query`?
+   - Any `CALLS` rows where the callee looks like `run_query`?
+
+3. If nodes exist but **callers is still 0**, treat it as a **CALL graph extraction gap** (expected at POC level), not a routing bug.
+
+**Bottom line:** **`compare` is not broken** — **0 KG hits** almost always means **no matching `CALLS` + callee match for `run_query` under `repo_id=local` and your `commit_hash`**, or **ingest/scope mismatch**. Fix scope first, then look at whether **`CALLS`** edges exist for that symbol in the DB.
+
+---
+
+**User**
+
+Creaate readme for this if alredy there leave
+
+---
+
+**Cursor**
+
+There is already a project **`README.md`** at the repo root (`e:\AnyhtonLLM\CodeGraphh\README.md`). It’s a full POC doc (TOC, HLD/LLD, modes, metrics, CLI, tests, etc.), so **nothing was added or changed**, per your “if already there leave” rule.
+
+**Pointers:**
+- Main readme: `README.md`
+- Deeper ops/architecture: `ARCHITECTURE_AND_RUNBOOK.md`
+
+If you meant a **second** readme (e.g. only for `evaluation/` or `monitoring/`), say which folder and what audience (users vs devs), and we can add a small scoped file without touching the root README.
+
+---
+
+**User**
+
+is there orchartator and automatic router implemnted?
+
+---
+
+**Cursor**
+
+Yes—both ideas exist in this codebase, but they mean slightly different things than a separate “orchestrator service” and a neural “auto-router.”
+
+## Orchestrator
+
+**LangGraph** is the orchestrator: it defines the graph, entrypoint, and order of nodes.
+
+From `graph.py`, the flow is:
+
+- `router_node` → `kg_retriever_node` → `post_kg_router_node` → conditional: either `llm_node` or straight to `synthesiser_node` → `synthesiser_node` → `END`.
+
+So the **orchestration** is “run these steps in this graph,” not a separate product named “Orchestrator.” `main.run_query()` builds/invokes that compiled graph.
+
+## “Automatic” router
+
+There are **two** routing layers:
+
+1. **Pre-router (`router_node` in `nodes/router.py`)**  
+   - Sets `query_type` (e.g. structural vs semantic), `router_intent` (e.g. `callers`, `where_defined`, `semantic`), `router_suggest_llm`, confidence, etc.  
+   - This is **rule/regex/heuristic** based, not an ML model.
+
+2. **Post-KG router (`post_kg_router_node` / `decide_route_after_kg` in `nodes/post_kg_router.py`)**  
+   - After retrieval, picks **`kg_only`** vs **`kg_plus_llm`** using **mode**, **`use_llm`**, **`query_type`**, **`kg_hits`**, and **`router_suggest_llm`**.
+
+The **`auto` runtime mode** (in `nodes/kg_retriever.py`, `_effective_retrieval_mode`) **automatically picks** whether to use **`cpu_first`-style SQL** vs **`vector_rag`** (if pgvector is available) based on structural vs semantic intent. That’s “automatic” retrieval routing, still **deterministic rules**, not learning-based.
+
+**Summary:** Orchestration = **LangGraph + `run_query()`**. Routing = **`router_node` + `post_kg_router` + `auto`’s `_effective_retrieval_mode`**, all **explicit/heuristic**, not a separate orchestrator microservice or an ML auto-router unless you add one later.
+
+---
+
+**User**
+
+@CodeGraph_Agent_Dev_Guide.pdf is everhting imp,ented and workign also for prod when embdiing is 512 and model is bge will it work finr?
+
+---
+
+**Cursor**
+
+Checking the repo for the PDF and how embeddings (dimensions, BGE) are configured.
+
+
+
+## About `CodeGraph_Agent_Dev_Guide.pdf`
+
+That PDF is **not in this repo** (no `.pdf` under `e:\AnyhtonLLM\CodeGraphh`), so I **can’t check it line‑by‑line** against the code. If it’s an external spec, you’d need to compare it manually or paste the checklist.
+
+What’s true in general: this project is documented and built as a **POC** (see root `README.md` / `ARCHITECTURE_AND_RUNBOOK.md`). That usually means **not every “prod” item** in a long dev guide is guaranteed (HA, migrations, observability SLAs, embedding ops at scale, etc.).
+
+---
+
+## BGE + **512** for “prod” — will it work?
+
+**It can work if three things line up:**
+
+1. **`EMBED_DIM` must match the vector length you actually store**  
+   Config allows **64–4096** (`config.py`: `embed_dim`; `db/schema.py`: `VECTOR({d})`). The DB column is created from that dimension at schema init.
+
+2. **The embedding model must really output length 512** (unless you use truncation)  
+   In `nodes/embeddings.py`:
+   - **`sentence_transformers`**: after encoding, **`len(vector) == embed_dim`** is enforced; otherwise it **raises** (`_sentence_transformer_vector`).
+   - **HTTP** (`openai` / `openai_compatible` / `ollama`): same check unless **`EMBED_ALLOW_TRUNCATE=true`**, which only **truncates longer** vectors to the first `embed_dim` dims (lossy).
+
+   So “BGE” alone is not enough: **many BGE checkpoints are not 512-D** (e.g. common small/base sizes are often **384** or **768**). You need either:
+   - a **512‑dimensional** BGE (or MRL) variant, **or**
+   - **`embed_dim` set to the model’s native size** (e.g. 768), **or**
+   - **`EMBED_ALLOW_TRUNCATE=true`** and accept lossy truncation (only if the server returns *more* than 512 dims).
+
+3. **Schema vs existing DB**  
+   If the DB was initialized with **384** and you switch to **512**, you need a **real migration / rebuild** of `kg_nodes.embedding` (and indexes). The code does not magically ALTER the column for you.
+
+**Operational “prod” caveats** (even when dims match): index choice (IVFFlat vs HNSW), recall/latency tuning, embedding throughput on ingest, and consistency of `repo_id` / `commit_hash` across ingest and query—all called out in the architecture doc, not “solved for you” as enterprise prod.
+
+---
+
+**Short answers**
+
+| Question | Answer |
+|----------|--------|
+| Is everything in the PDF implemented? | **Can’t verify** (PDF not in repo). Codebase is **POC‑oriented**, not a blanket “prod complete” claim. |
+| BGE + 512 in prod — fine? | **Only if** `EMBED_DIM=512`, **schema matches**, and the **BGE path you use actually emits 512 floats** (or you change dim / use truncate knowingly). Otherwise you’ll get **runtime errors** or **wrong similarity**. |
+
+If you tell me the **exact BGE model id** (e.g. Hugging Face name) and **backend** (`sentence_transformers` vs HTTP server), I can say whether **512** is the right `EMBED_DIM` for that combo.
+
+---
+
+**User**
+
+are there sample queires in readme ?
+
+---
+
+**Cursor**
+
+Yes. **`README.md` has a full “Sample queries” section** (TOC item 7, anchor `#sample-queries`, starting around line 435).
+
+It includes:
+
+- **Structural** examples (e.g. where defined, who calls, callees, imports) — good for `cpu_first`, `use_llm=false`
+- **Auto mode** table with questions and **expected behavior**
+- **Semantic / vector** examples for `vector_rag` / `hybrid`
+- **Explanation** examples for `gpu_first` / hybrid + LLM
+- **Negative test** example (`nonexistent_symbol_xyz123`)
+- **CLI examples** (`python main.py query …`, `chat …`) with `myrepo` / `HEAD`
+
+It also reminds you to ingest with the **same `repo_id` / `commit_hash`** as you use when querying.
+
+---
+
+**User**
+
+give run commamdn for api and strmlit
+
+---
+
+**Cursor**
+
+Use **two terminals** from the repo root. Start the **API first**, then Streamlit.
+
+### API (FastAPI)
+
+```powershell
+Set-Location E:\AnyhtonLLM\CodeGraphh
+$env:PYTHONPATH="E:\AnyhtonLLM\CodeGraphh"
+python -m uvicorn ui.api:app --host 127.0.0.1 --port 8004
+```
+
+- Health check: `http://127.0.0.1:8004/health`
+
+### Streamlit
+
+```powershell
+Set-Location E:\AnyhtonLLM\CodeGraphh
+$env:PYTHONPATH="E:\AnyhtonLLM\CodeGraphh"
+streamlit run ui/streamlit_app.py --server.address 127.0.0.1 --server.port 8501
+```
+
+- Open: `http://127.0.0.1:8501`  
+- In the sidebar, set **API base URL** to `http://127.0.0.1:8004` (or set `CODEGRAPH_UI_API_BASE` before launching Streamlit).
+
+Optional (README alternate port / headless):
+
+```powershell
+streamlit run ui/streamlit_app.py --server.port 8502 --server.headless true
+```
 

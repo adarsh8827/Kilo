@@ -17,6 +17,22 @@ runs:
     query: "what imports kg_writer"
     mode: cpu_first
     use_llm: false
+  - label: auto_where_router
+    query: "where is router_node defined"
+    mode: auto
+    use_llm: false
+  - label: auto_who_calls
+    query: "who calls run_query"
+    mode: auto
+    use_llm: false
+  - label: auto_semantic_zero_hits_no_llm
+    query: "postgres database connection settings"
+    mode: auto
+    use_llm: false
+  - label: structural_inherits_smoke
+    query: "which classes inherit object"
+    mode: cpu_first
+    use_llm: false
   - label: structural_empty_use_llm
     query: "who calls nonexistent_symbol_xyz123"
     mode: cpu_first

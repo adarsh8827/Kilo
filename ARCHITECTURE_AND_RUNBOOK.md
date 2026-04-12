@@ -28,7 +28,7 @@ Build a code intelligence agent that:
 - **Parsing/Extraction**: Tree-sitter (+ fallback extractor)
 - **Storage**: PostgreSQL + pgvector
 - **API/UI**: FastAPI + Streamlit
-- **Modes**: `cpu_first`, `gpu_first`, `vector_rag`, `hybrid`
+- **Modes**: `auto`, `cpu_first`, `gpu_first`, `vector_rag`, `hybrid`
 
 ### 1.3 System context
 
@@ -70,7 +70,9 @@ flowchart LR
 | `cpu_first` | Structural KG retrieval first, prefers `kg_only` | `where is router_node defined` | non-zero `kg_hits`, route usually `kg_only`, evidence points to graph/router files |
 | `gpu_first` | Forces LLM path after KG retrieval | `explain payment orchestration flow` | route `kg_plus_llm`, LLM answer with any available KG evidence |
 | `vector_rag` | Semantic vector retrieval on `kg_nodes.embedding` | `postgres database connection settings` | non-zero `kg_hits` from similarity when embeddings exist; `route_taken` is `kg_only` if `use_llm=false`, else `kg_plus_llm` |
-| `hybrid` | Vector seed nodes + bounded edge expansion (`CALLS`/`IMPORTS`/`CONTAINS`) merged into `kg_results`; optional LLM | `how does hybrid mode expand from vector seeds` | richer `kg_results` than vector-only; `route_taken` follows `use_llm` like `vector_rag` |
+| `hybrid` | Vector seed nodes + bounded edge expansion (`CALLS`/`IMPORTS`/`CONTAINS`/`INHERITS`) merged into `kg_results`; optional LLM | `how does hybrid mode expand from vector seeds` | richer `kg_results` than vector-only; `route_taken` follows `use_llm` like `vector_rag` |
+
+**KG edges (ingest):** `CONTAINS` (file → symbol), `CALLS`, `IMPORTS`, **`INHERITS`** (subclass → base from class bases). Router intents **`inherits`** and **`list_symbols`** map to dedicated SQL in **`kg_retriever`** under structural / `auto`→`cpu_first` resolution.
 
 Quick command pattern for each mode:
 

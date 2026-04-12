@@ -7,4 +7,9 @@ from config import get_settings
 
 def get_conn():
     settings = get_settings()
-    return psycopg2.connect(settings.postgres_dsn)
+    try:
+        return psycopg2.connect(settings.postgres_dsn)
+    except psycopg2.Error as e:
+        raise RuntimeError(
+            f"PostgreSQL connection failed ({e!s}). Check POSTGRES_DSN and that the server is reachable."
+        ) from e

@@ -56,14 +56,45 @@ def _demo_model_name(settings, route_taken: str | None) -> str | None:
 
 def synthesiser_node(state: dict) -> dict:
     kg = state.get("kg_results", [])
-    llm = state.get("llm_response", "")
-    if llm:
-        answer = llm
+    llm_raw = state.get("llm_response", "") or ""
+    llm_st = llm_raw.strip() if isinstance(llm_raw, str) else (str(llm_raw).strip() if llm_raw else "")
+    if llm_st:
+        answer = llm_st
     elif kg:
-        lines = [f"- {r.get('type')}: {r.get('fqn')} ({r.get('file_path')}:{r.get('start_line')})" for r in kg[:20]]
-        answer = "KG results:\n" + "\n".join(lines)
+        intent = (state.get("router_intent") or "").strip()
+        rel_hint = {
+            "callers": "Callers (CALLS → this symbol)",
+            "callees": "Callees (this symbol → CALLS)",
+            "imports": "Importing modules / edges (IMPORTS)",
+            "inherits": "Subclasses (INHERITS this base)",
+            "list_symbols": "Symbols in matching file(s)",
+            "where_defined": "Matching definitions / symbols",
+            "dependencies": "Impact / reverse-dependency (callers into this symbol; CALLS)",
+        }.get(intent, "Knowledge graph rows")
+        parts: list[str] = [f"{rel_hint}:", ""]
+        for r in kg[:20]:
+            src = r.get("source")
+            src_s = f" [{src}]" if src else ""
+            head = f"- {r.get('type')}: {r.get('fqn')}{src_s} ({r.get('file_path')}:{r.get('start_line')})"
+            parts.append(head)
+            sig = (r.get("signature") or "").strip()
+            if sig:
+                parts.append(f"  signature: {sig[:500]}")
+            raw = (r.get("raw_text") or "").strip()
+            if raw:
+                snippet = raw[:2000] + ("…" if len(raw) > 2000 else "")
+                parts.append(f"  code:\n{snippet}")
+        answer = "KG results:\n" + "\n".join(parts)
     else:
-        answer = "No strong evidence found in KG."
+        mode_s = (state.get("mode") or "").strip()
+        rt = state.get("route_taken")
+        if mode_s == "gpu_first" and rt == "kg_only":
+            answer = (
+                "No matching code found in KG for this query. "
+                "(gpu_first: LLM was skipped because there were no KG rows — no evidence to ground an answer.)"
+            )
+        else:
+            answer = "No matching code found in KG for this query."
 
     end = time.perf_counter()
     cpu_end = time.process_time()
